@@ -127,7 +127,11 @@ def _optional_stamp(qs: dict[str, list[str]], name: str) -> float | None:
 
 INDEX_HTML = Path(__file__).resolve().parent / "static" / "index.html"
 STATIC_DIR = INDEX_HTML.parent
-_ASSET_TYPES = {".png": "image/png", ".woff2": "font/woff2"}
+_ASSET_TYPES = {
+    ".png": "image/png",
+    ".woff2": "font/woff2",
+    ".webmanifest": "application/manifest+json",
+}
 # Vendored dashboard files. Anything else, including index.html, stays off this map.
 _ASSETS = {
     "peelsa.png",
@@ -138,6 +142,14 @@ _ASSETS = {
     "fonts/inter-latin-500.woff2",
     "fonts/inter-latin-600.woff2",
     "fonts/inter-latin-700.woff2",
+    # Home-screen and install icons, plus the web manifest.
+    "apple-touch-icon.png",
+    "apple-touch-icon-precomposed.png",
+    "icon-192.png",
+    "icon-512.png",
+    "icon-512-maskable.png",
+    "favicon-32.png",
+    "manifest.webmanifest",
 }
 
 
