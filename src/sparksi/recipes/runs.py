@@ -43,6 +43,8 @@ _USER_STOP = frozenset({"stopping", "stopped"})
 _FAILURES = frozenset({"failed", "timed_out"})
 # A ready server that then refuses the port this many times in a row has died.
 REFUSED_PROBES = 3
+# Keep bounded finished run history in memory and on disk; active runs are never pruned.
+MAX_STOPPED_RUNS = 25
 
 
 def reset_for_tests() -> None:
@@ -76,6 +78,34 @@ def _persist(run: dict[str, Any]) -> None:
         return
 
 
+def _prune_stopped() -> list[str]:
+    """Drop excess finished runs from memory and return their ids for unlink."""
+    stopped = [item for item in _RUNS.values() if str(item.get("phase") or "") in _STOPPED]
+    if len(stopped) <= MAX_STOPPED_RUNS:
+        return []
+    stopped.sort(
+        key=lambda item: (float(item.get("started") or 0.0), str(item.get("id") or "")),
+        reverse=True,
+    )
+    evicted: list[str] = []
+    for old in stopped[MAX_STOPPED_RUNS:]:
+        rid = str(old.get("id") or "")
+        if not rid:
+            continue
+        _RUNS.pop(rid, None)
+        _RUN_LOCKS.pop(rid, None)
+        evicted.append(rid)
+    return evicted
+
+
+def _unlink_runs(run_ids: list[str]) -> None:
+    for rid in run_ids:
+        try:
+            _path(rid).unlink(missing_ok=True)
+        except OSError:
+            continue
+
+
 def _load_all() -> None:
     if _SKIP_LOAD:
         return
@@ -89,6 +119,9 @@ def _load_all() -> None:
             continue
         if isinstance(data, dict) and data.get("id"):
             _RUNS.setdefault(str(data["id"]), data)
+    evicted = _prune_stopped()
+    if evicted:
+        _unlink_runs(evicted)
 
 
 def get_run(run_id: str) -> dict[str, Any] | None:
@@ -219,19 +252,23 @@ def _save(run: dict[str, Any]) -> dict[str, Any]:
                 _RUNS[run_id] = stored
                 snapshot = dict(stored)
                 drop = False
+            evicted = _prune_stopped() if (not drop and incoming in _STOPPED) else []
         if not drop:
             _persist(snapshot)
+        if evicted:
+            _unlink_runs(evicted)
         return snapshot
 
 
 def _public(run: dict[str, Any]) -> dict[str, Any]:
+    hide_logs = str(run.get("phase") or "") in ("stopped", "cancelled")
     nodes = []
     for node in run.get("nodes") or []:
         nodes.append({
             "role": node.get("role"),
             "host": node.get("host"),
             "phase": node.get("phase"),
-            "log_tail": node.get("log_tail") or "",
+            "log_tail": "" if hide_logs else (node.get("log_tail") or ""),
             "evict_warning": node.get("evict_warning") or "",
             "container": node.get("container") or "",
         })
