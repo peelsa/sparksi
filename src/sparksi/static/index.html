@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Sparksi</title>
 <link rel="icon" href="favicon.png" type="image/png"/>
+<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32"/>
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"/>
+<link rel="manifest" href="/manifest.webmanifest"/>
+<meta name="apple-mobile-web-app-title" content="Sparksi"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="theme-color" content="#133B01"/>
 <style>
   /* Inter, SIL Open Font License. See fonts/OFL.txt. Self-hosted; no CDN. */
   @font-face {
@@ -3505,6 +3512,7 @@
   var MONITOR_STUCK_MS = 3000;
   var monitorPromise = null;
   function tickMonitor() {
+    if (pageHidden()) return;
     var p = jget("/api/monitor", MONITOR_STUCK_MS);
     if (p === monitorPromise) return;  // the same request is still in flight
     monitorPromise = p;
@@ -7671,12 +7679,18 @@
       body.appendChild(tr);
     });
   }
+  var activitySig = "";
   function tickActivity() {
     jget("/api/activity").then(function (r) {
       var list = el("activity-list");
       if (!list) return;
-      clear(list);
       var events = (r.body && r.body.events) || [];
+      var first = events.length ? events[0] : null;
+      var last = events.length ? events[events.length - 1] : null;
+      var sig = String(events.length) + ":" + String(first ? first.t : "") + ":" + String(last ? last.t : "") + ":" + String(last ? (last.message || last.kind || "") : "");
+      if (sig === activitySig && list.childNodes.length) return;
+      activitySig = sig;
+      clear(list);
       if (!events.length) {
         var empty = document.createElement("li");
         empty.textContent = "No activity yet";
@@ -10806,6 +10820,15 @@
     }).catch(function () {});
   }
 
+  function pageHidden() {
+    return typeof document !== "undefined" && !!document.hidden;
+  }
+  function whenVisible(fn) {
+    return function () {
+      if (pageHidden()) return;
+      fn();
+    };
+  }
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) {
       chartHidden = true;
@@ -10813,6 +10836,11 @@
       return;
     }
     tickHistory();
+    tickMonitor();
+    tickModels();
+    tickActivity();
+    tickPower();
+    tickFleet();
   });
   applyPage();
   paintFleetChart();
@@ -10830,19 +10858,19 @@
     tickPower();
     tickModels();
     tickUnmanaged();
-    setInterval(tickUnmanaged, 10000);
-    setInterval(function () { refresh(); }, 20000);
-    setInterval(tickModels, 5000);
+    setInterval(whenVisible(tickUnmanaged), 10000);
+    setInterval(whenVisible(function () { refresh(); }), 20000);
+    setInterval(whenVisible(tickModels), 5000);
     setInterval(tickMonitor, 1000);
-    setInterval(tickTokens, 5000);
-    setInterval(paintLockTtl, 1000);
-    setInterval(tickFleet, 10000);
-    setInterval(tickJob, 3000);
-    setInterval(tickTokenLife, 30000);
+    setInterval(whenVisible(tickTokens), 5000);
+    setInterval(whenVisible(paintLockTtl), 1000);
+    setInterval(whenVisible(tickFleet), 10000);
+    setInterval(whenVisible(tickJob), 3000);
+    setInterval(whenVisible(tickTokenLife), 30000);
     setInterval(tickHistory, 1000);
-    setInterval(tickTelemetry, 30000);
-    setInterval(tickActivity, 5000);
-    setInterval(tickPower, 5000);
+    setInterval(whenVisible(tickTelemetry), 30000);
+    setInterval(whenVisible(tickActivity), 5000);
+    setInterval(whenVisible(tickPower), 5000);
   });
 })();
 </script>
