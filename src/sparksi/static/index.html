@@ -1847,7 +1847,7 @@
       setText("archive-store", "Storage: " + (ARCHIVE_LABEL || "Archive"));
       paintNav();
       tickHistory();
-    }).catch(function () {});
+    }).catch(function () { tickHistory(); });
   }
 
   /* One machine section, library column and chart series per Spark this site has. */
@@ -3021,7 +3021,20 @@
     paintArchiveList();
     paintZones();
     paintTokenPage();
-    setText("json-out", JSON.stringify(publicJson(), null, 2));
+    paintJsonOut();
+  }
+
+  /* The raw JSON panel is rewritten only while its <details> is open and its text changed. */
+  var jsonOutText = null;
+  function paintJsonOut() {
+    var box = el("json-out");
+    if (!box) return;
+    var details = box.closest ? box.closest("details") : null;
+    if (details && !details.open) return;
+    var text = JSON.stringify(publicJson(), null, 2);
+    if (text === jsonOutText) return;
+    jsonOutText = text;
+    setText("json-out", text);
   }
 
   function selectedIds() { return Object.keys(libPicks); }
@@ -3136,9 +3149,16 @@
       setText("note-" + role, locked ? "Unlock to Load or Stop. Copy and Delete still work." : "");
     });
   }
+  var librarySig = null;
   function renderLibrary() {
     var tb = el("library") && el("library").querySelector("tbody");
     if (!tb) return;
+    var sig = JSON.stringify([libraryRows, sparkRoles(), sparkRoles().map(roleId), libPicks, fleetState]);
+    if (sig === librarySig && tb.childNodes.length) {
+      paintLibraryState();
+      return;
+    }
+    librarySig = sig;
     clear(tb);
     libraryRows.forEach(function (row) {
       var on = row.on || {};
@@ -6293,9 +6313,13 @@
 
   if (pageName().page === "network") { loadLayout(); loadDiscover(); }
   if (pageName().page === "options") { loadOptions(); }
+  var archiveListSig = null;
   function paintArchiveList() {
     var box = el("archive-list");
     if (!box) return;
+    var sig = JSON.stringify([libraryRows || [], NODES || []]);
+    if (sig === archiveListSig && box.childNodes.length) return;
+    archiveListSig = sig;
     clear(box);
     var rows = (libraryRows || []).filter(function (row) {
       return row && (row.archive_state === "archived" || row.archive_state === "incomplete");
@@ -7024,14 +7048,14 @@
         if (fleetResizeFrame) return;
         fleetResizeFrame = window.requestAnimationFrame(function () {
           fleetResizeFrame = 0;
-          paintFleetChart();
+          paintFleetChart(true);
         });
       });
       fleetObserver.observe(box);
     }
     if (!fleetResizeBound) {
       fleetResizeBound = true;
-      window.addEventListener("resize", function () { paintFleetChart(); });
+      window.addEventListener("resize", function () { paintFleetChart(true); });
     }
     fleetUi = {
       box: box,
@@ -7048,12 +7072,34 @@
     bindChartTools();
     return fleetUi;
   }
-  function paintFleetChart() {
+  /* Skip a redraw when nothing it draws has changed: same whole second on the axis, same
+     samples, view, follow/pin state, hidden series, Spark ids and box size. The live axis
+     moves every second, so the chart still scrolls once a second. */
+  var chartPaintSig = null;
+  function chartPaintSignature(ui) {
+    var rect = ui.box.getBoundingClientRect();
+    var bits = [Math.floor(Date.now() / 1000), machineToken(), CHART_FOLLOW ? 1 : 0, CHART_PIN,
+      panView ? panView.key : "", Math.round(rect.width), Math.round(rect.height), JSON.stringify(seriesOff)];
+    sparkRoles().forEach(function (role) {
+      var id = roleId(role);
+      var ring = liveRings[id] || [];
+      var last = ring.length ? ring[ring.length - 1] : null;
+      bits.push(id, ring.length, ring.length ? ring[0].t : "", last ? last.t : "", last ? JSON.stringify(last) : "");
+      if (!CHART_FOLLOW && panView && panView.byId && panView.byId[id]) bits.push(panView.byId[id].length);
+    });
+    return bits.join("|");
+  }
+  function paintFleetChart(force) {
     if (fleetPaintLock) return;
     fleetPaintLock = true;
     try {
       var ui = ensureFleetChart();
-      if (ui) paintFleetChartNow(ui);
+      if (!ui) return;
+      var sig = chartPaintSignature(ui);
+      // A resize always repaints: the legend readouts are rewritten by the repaint.
+      if (force !== true && sig === chartPaintSig && ui.svg.childNodes.length) return;
+      paintFleetChartNow(ui);
+      chartPaintSig = sig;
     } finally {
       fleetPaintLock = false;
     }
@@ -7654,16 +7700,20 @@
       if (r.ok) paintTelemetry(r.body || {});
     }).catch(function () {});
   }
+  var tokenPageSig = null;
   function paintTokenPage() {
     var table = el("token-table");
     if (!table) return;
     var body = table.querySelector("tbody");
     if (!body) return;
-    clear(body);
     var today = {};
     (((lastTokenDay && lastTokenDay.days) || [])[0] || {}).lines && (((lastTokenDay.days || [])[0] || {}).lines || []).forEach(function (row) {
       if (row && row.model) today[row.model] = row;
     });
+    var tokenSig = JSON.stringify([lastTokens || {}, today]);
+    if (tokenSig === tokenPageSig && body.childNodes.length) return;
+    tokenPageSig = tokenSig;
+    clear(body);
     var ids = {};
     Object.keys(lastTokens || {}).forEach(function (id) { ids[id] = true; });
     Object.keys(today).forEach(function (id) { ids[id] = true; });
@@ -10844,8 +10894,14 @@
   });
   applyPage();
   paintFleetChart();
-  tickHistory();
+  (function () {
+    var box = el("json-out");
+    var details = box && box.closest ? box.closest("details") : null;
+    if (details) details.addEventListener("toggle", function () { if (details.open) paintJsonOut(); });
+  })();
 
+  // History is seeded by loadConfig once the real machine ids are known (or config failed),
+  // so startup does not also fetch it for the default "head"/"worker" ids.
   loadConfig().then(function () {
     refresh();
     tickMonitor();
