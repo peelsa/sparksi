@@ -334,7 +334,7 @@ def test_live_tick_makes_no_history_request(tmp_path, monkeypatch) -> None:
     before = len(head_raw) + len(worker_raw)
     after = len(monitor_raw)
     # The old live poll downloaded both hours every second, on top of the monitor card.
-    assert before > 1_000_000
+    assert before > 500_000  # compact JSON; was 1_000_000 with indent=2
     assert after < before / 50
     assert len(tail_raw) < len(head_raw) / 50
 

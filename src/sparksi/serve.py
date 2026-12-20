@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import socket
 import threading
@@ -127,6 +128,32 @@ def _optional_stamp(qs: dict[str, list[str]], name: str) -> float | None:
 
 INDEX_HTML = Path(__file__).resolve().parent / "static" / "index.html"
 STATIC_DIR = INDEX_HTML.parent
+# Responses a browser can take gzipped. Images and fonts are already compressed.
+_GZIP_MIN = 512
+_GZIP_TYPES = ("application/json", "text/", "application/javascript", "application/manifest+json")
+
+
+def accepts_gzip(value: str | None) -> bool:
+    """True when Accept-Encoding lists gzip (or *), unless it says gzip;q=0."""
+    star = False
+    for part in (value or "").split(","):
+        bits = [b.strip() for b in part.split(";")]
+        name = bits[0].lower()
+        if name not in ("gzip", "*"):
+            continue
+        ok = True
+        for bit in bits[1:]:
+            if bit.lower().startswith("q="):
+                try:
+                    ok = float(bit[2:].strip()) > 0
+                except ValueError:
+                    ok = False
+        if name == "gzip":
+            return ok
+        star = ok
+    return star
+
+
 _ASSET_TYPES = {
     ".png": "image/png",
     ".woff2": "font/woff2",
@@ -989,7 +1016,7 @@ class Handler(BaseHTTPRequestHandler):
             # never gets a value from before the write (handle_one_request expires again).
             READS.expire()
             SLOW_READS.expire()
-        body = json.dumps(strip_secrets(payload), indent=2, default=str).encode()
+        body = json.dumps(strip_secrets(payload), separators=(",", ":"), default=str).encode()
         if self.command in ("PUT", "POST", "DELETE") and "/recipe" in (self.path or ""):
             # One line per recipe write, so a failed save leaves a trace in the service log.
             error = payload.get("error") if isinstance(payload, dict) else ""
@@ -1003,21 +1030,36 @@ class Handler(BaseHTTPRequestHandler):
                 (self.headers.get("User-Agent") or "-")[:160],
                 f" error={str(error)[:120]}" if error else "",
             )
+        self._send_body(code, body, "application/json")
+
+    def _send_body(self, code: int, body: bytes, content_type: str, *, head: bool = False) -> None:
+        """Send a body, gzipped when the client accepts it and the type and size suit it.
+
+        HEAD gets the same headers as GET (including the encoded length) and no body.
+        """
+        encoded = False
+        if (
+            len(body) >= _GZIP_MIN
+            and content_type.startswith(_GZIP_TYPES)
+            and accepts_gzip(self.headers.get("Accept-Encoding") if self.headers else None)
+        ):
+            packed = gzip.compress(body, compresslevel=6, mtime=0)
+            if len(packed) < len(body):
+                body, encoded = packed, True
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
+        if content_type.startswith(_GZIP_TYPES):
+            self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if not head:
+            self.wfile.write(body)
 
     def _html(self, code: int, text: str) -> None:
-        body = text.encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self._send_body(code, text.encode(), "text/html; charset=utf-8")
 
     def _body_json(self) -> dict[str, Any]:
         n = int(self.headers.get("Content-Length") or 0)
@@ -1033,14 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
         return data if isinstance(data, dict) else {}
 
     def _asset(self, path: Path, *, head: bool = False) -> None:
-        body = path.read_bytes()
-        self.send_response(200)
-        self.send_header("Content-Type", _ASSET_TYPES[path.suffix])
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if not head:
-            self.wfile.write(body)
+        self._send_body(200, path.read_bytes(), _ASSET_TYPES[path.suffix], head=head)
 
     def do_HEAD(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
@@ -1055,12 +1090,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         if is_page(path):
-            body = page_html(path).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
+            self._send_body(200, page_html(path).encode(), "text/html; charset=utf-8", head=True)
             return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

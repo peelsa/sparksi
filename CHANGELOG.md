@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dashboard responses are compact JSON and are gzipped when the browser accepts gzip, so an open tab downloads much less on every poll. Images and fonts are sent as they are, and HEAD requests report the same headers as GET. The page now loads chart history once per Spark at startup instead of also fetching it for the default names, rewrites the hidden raw JSON panel only while it is open, and skips rebuilding the library table, archive list and token table, and redrawing the fleet chart, when nothing they show has changed.
+
 - Finished recipe runs (`stopped`, `failed`, `timed_out`, `cancelled`) are now capped to the 25 newest in memory and on disk (`recipe-runs/`), while active runs are never pruned, and `GET /api/runs` omits `log_tail` on `stopped` and `cancelled` runs. In the dashboard, `tickActivity` skips rebuilding the Activity list when events have not changed, and periodic background polls pause while the browser tab is hidden and refresh immediately when visible again.
 
 - Home screen: adding the dashboard to a phone or tablet home screen now uses a Sparksi icon, a light green S with a small spark on dark green, instead of a plain letter. Every page names the apple-touch-icon, the home-screen title "Sparksi", and a web manifest (name Sparksi, 192 and 512 icons, a maskable 512 icon, standalone display). The icons and the manifest are served from the existing static files, with no new routes.
