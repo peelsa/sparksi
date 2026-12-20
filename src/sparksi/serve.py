@@ -1075,7 +1075,8 @@ class Handler(BaseHTTPRequestHandler):
         return data if isinstance(data, dict) else {}
 
     def _asset(self, path: Path, *, head: bool = False) -> None:
-        self._send_body(200, path.read_bytes(), _ASSET_TYPES[path.suffix], head=head)
+        body = path.read_bytes()
+        self._send_body(200, body, _ASSET_TYPES[path.suffix], head=head)
 
     def do_HEAD(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
