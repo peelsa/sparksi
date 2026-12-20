@@ -7048,14 +7048,14 @@
         if (fleetResizeFrame) return;
         fleetResizeFrame = window.requestAnimationFrame(function () {
           fleetResizeFrame = 0;
-          paintFleetChart();
+          paintFleetChart(true);
         });
       });
       fleetObserver.observe(box);
     }
     if (!fleetResizeBound) {
       fleetResizeBound = true;
-      window.addEventListener("resize", function () { paintFleetChart(); });
+      window.addEventListener("resize", function () { paintFleetChart(true); });
     }
     fleetUi = {
       box: box,
@@ -7089,14 +7089,15 @@
     });
     return bits.join("|");
   }
-  function paintFleetChart() {
+  function paintFleetChart(force) {
     if (fleetPaintLock) return;
     fleetPaintLock = true;
     try {
       var ui = ensureFleetChart();
       if (!ui) return;
       var sig = chartPaintSignature(ui);
-      if (sig === chartPaintSig && ui.svg.childNodes.length) return;
+      // A resize always repaints: the legend readouts are rewritten by the repaint.
+      if (force !== true && sig === chartPaintSig && ui.svg.childNodes.length) return;
       paintFleetChartNow(ui);
       chartPaintSig = sig;
     } finally {

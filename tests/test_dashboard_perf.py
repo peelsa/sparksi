@@ -149,8 +149,14 @@ def test_unchanged_tables_and_chart_are_not_rebuilt() -> None:
         ("function renderLibrary() {", "librarySig"),
         ("function paintArchiveList() {", "archiveListSig"),
         ("function paintTokenPage() {", "tokenPageSig"),
-        ("function paintFleetChart() {", "chartPaintSig"),
+        ("function paintFleetChart(force) {", "chartPaintSig"),
     ):
         body = html.split(fn, 1)[1].split("clear(", 1)[0] if sig != "chartPaintSig" else html.split(fn, 1)[1].split("paintFleetChartNow(ui);", 1)[0]
         assert sig in body, fn
         assert "return;" in body, fn
+
+
+def test_resize_repaints_are_never_skipped() -> None:
+    html = _html()
+    assert "paintFleetChart(true);" in html
+    assert 'if (force !== true && sig === chartPaintSig' in html
