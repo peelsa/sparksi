@@ -10885,12 +10885,13 @@
       cancelHistory();
       return;
     }
-    tickHistory();
+    // Stagger tab-focus refreshes so switching back never slams the server at once.
     tickMonitor();
-    tickModels();
     tickActivity();
-    tickPower();
-    tickFleet();
+    setTimeout(whenVisible(tickModels), 150);
+    setTimeout(whenVisible(tickPower), 150);
+    setTimeout(whenVisible(tickHistory), 350);
+    setTimeout(whenVisible(tickFleet), 350);
   });
   applyPage();
   paintFleetChart();

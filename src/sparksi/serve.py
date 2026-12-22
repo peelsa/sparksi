@@ -756,6 +756,7 @@ def post_apply(
 # answer from the last result and refresh in the background, so no poll waits.
 READS = Refreshing(ttl=5.0, first_wait=0.6, max_age=60.0)  # older than a minute: not served
 SLOW_READS = Refreshing(ttl=15.0, first_wait=0.3, max_age=120.0)
+RUN_READS = Refreshing(ttl=1.5, first_wait=0.0, max_age=60.0)  # never block HTTP on SSH refresh
 
 
 def _read(name: str, cat: dict[str, Any], runner: Any, fn, *, slow: bool = False) -> Any:
@@ -1245,7 +1246,16 @@ class Handler(BaseHTTPRequestHandler):
             if run_hit:
                 if STATE.readonly:
                     return self._json(*run_one(run_hit, None))
-                return self._json(*run_one(run_hit, active_runner(cat)))
+                runner = active_runner(cat)
+                hosts = json.dumps(cat.get("hosts") or {}, sort_keys=True, default=str)
+                key = ("run", run_hit, hash(hosts), id(runner))
+                one = RUN_READS.get(key, lambda: run_one(run_hit, CachedReads(runner)))
+                if one is PENDING:
+                    code, body = run_one(run_hit, None)
+                    if code == 200 and isinstance(body, dict):
+                        body = dict(body, refreshing=True)
+                    return self._json(code, body)
+                return self._json(*one)
             if path == "/api/fleet":
                 if STATE.readonly:
                     return self._json(200, {"library": [], "machines": [], "hosts": [], "storage": [], "stale": True})
