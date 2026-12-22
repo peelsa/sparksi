@@ -508,3 +508,16 @@ def test_controller_errors_exit_2(api: _Box) -> None:
     assert code == 2
     assert "/collect" not in api.gets
     assert [item["path"] for item in api.posts if item["path"] == "/api/runs"] == ["/api/runs"]
+
+
+def test_stop_retries_failed_run_with_started_node(api: _Box) -> None:
+    failed = _sample(run_id="f1", phase="failed")
+    failed["nodes"] = [{"role": "worker", "phase": "started"}, {"role": "head", "phase": "stopped"}]
+    api.runs = [failed]
+    api.post_reply = (200, {"run": _sample(run_id="f1", phase="stopped")})
+    code, out, _err = _call(api, ["stop", "f1", "--json"])
+    assert code == 0
+    payload = json.loads(out)
+    assert payload["ok"] is True
+    assert payload["already"] is False
+    assert any("/f1/stop" in str(p.get("path") or "") for p in api.posts)

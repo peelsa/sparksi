@@ -481,6 +481,22 @@ def _wait_ready(args: Any, controller: Controller, recipe_id: str, run_id: str) 
         time.sleep(_POLL_S)
 
 
+def _has_unstopped_node(run: dict[str, Any] | None) -> bool:
+    if not isinstance(run, dict):
+        return False
+    stopped = set(str(s) for s in (run.get("stopped_sides") or []))
+    for node in run.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        role = str(node.get("role") or "")
+        if role and role in stopped:
+            continue
+        phase = str(node.get("phase") or node.get("state") or "").lower()
+        if phase not in ("", "stopped", "absent", "removed"):
+            return True
+    return False
+
+
 def cmd_stop(args: Any) -> int:
     controller, why = _client(args)
     target = args.target
@@ -497,7 +513,7 @@ def cmd_stop(args: Any) -> int:
         blocked = _forbidden(controller, str((chosen or {}).get("model_id") or target))
         if blocked:
             return _refused_stop(args, controller, target, blocked)
-        if chosen is None or str(chosen.get("phase") or "") in _QUIET:
+        if chosen is None or (str(chosen.get("phase") or "") in _QUIET and not _has_unstopped_node(chosen)):
             payload = _stop_payload(target, ok=True, already=True, run=_present(chosen or {}))
             _emit(payload, args.json, f"{target} is not running", secret=controller.secret, ok=True)
             return 0
