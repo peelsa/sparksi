@@ -151,6 +151,21 @@ def record_node_peak(model_id: str, role: str, gib: float, *, solo: bool = False
         return stored
 
 
+def clear_recipe_peaks(model_id: str) -> bool:
+    """Remove stored peak entries for *model_id*. Returns True if anything was cleared."""
+    with _LOCK:
+        _load()
+        key = str(model_id or "")
+        removed = _PEAKS.pop(key, None) is not None
+        _SOLO.pop(key, None)
+        if removed:
+            try:
+                _persist_peaks()
+            except OSError:
+                pass
+        return removed
+
+
 def peak_gib(model_id: str) -> float | None:
     """Largest per-node peak for a recipe, for callers that want one number."""
     with _LOCK:
