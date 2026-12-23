@@ -1042,7 +1042,13 @@ def _memory_conflicts(
             need = full
         needs[role] = need
         if need > budget + 1e-9:
-            conflicts.append(f"over budget: {role} needs {need:.1f} GiB and has {budget:.1f} GiB")
+            msg = f"over budget: {role} needs {need:.1f} GiB and has {budget:.1f} GiB"
+            if measured_role is not None and uma is not None and float(need) >= float(uma) - 0.5:
+                msg += (
+                    f" (measured peak {float(measured_role):.1f} GiB in recipe-memory.json "
+                    "leaves no host headroom — check orphaned containers or clear stale peak)"
+                )
+            conflicts.append(msg)
             break
     return conflicts, notes, needs
 
