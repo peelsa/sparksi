@@ -17,7 +17,7 @@ from sparksi.recipes.store import load_recipe, save_recipe
 IMAGE = "example.invalid/vllm:patched"
 
 
-def test_evict_command_is_argv_only_and_confined(tmp_path) -> None:
+def test_evict_command_is_argv_only_and_confined(monkeypatch, tmp_path) -> None:
     path = "/srv/example/cache/weights"
     argv = evict_argv(path)
     assert argv == ["python3", "-m", "sparksi.evict", path]
@@ -48,15 +48,10 @@ def test_evict_command_is_argv_only_and_confined(tmp_path) -> None:
     def advise(fd, offset, length, advice):
         calls.append(os.read(fd, 16).decode())
 
-    real_advise = os.posix_fadvise
-    real_refuse = evict._refused
-    os.posix_fadvise = advise
-    evict._refused = lambda path: ""
-    try:
-        assert advise_tree(str(weight)) == 0
-    finally:
-        os.posix_fadvise = real_advise
-        evict._refused = real_refuse
+    monkeypatch.setattr(os, "posix_fadvise", advise, raising=False)
+    monkeypatch.setattr(os, "POSIX_FADV_DONTNEED", 0, raising=False)
+    monkeypatch.setattr(evict, "_refused", lambda path: "")
+    assert advise_tree(str(weight)) == 0
     assert calls == ["weights"]
     source = open(evict.__file__, encoding="utf-8").read()
     assert "drop_caches" not in source
@@ -204,15 +199,10 @@ def test_repo_and_revision_resolve_one_snapshot(monkeypatch, tmp_path) -> None:
     def advise(fd, offset, length, advice):
         calls.append("advised")
 
-    real_advise = os.posix_fadvise
-    real_refuse = evict._refused
-    os.posix_fadvise = advise
-    evict._refused = lambda item: ""
-    try:
-        assert advise_tree(str(many)) == 1
-    finally:
-        os.posix_fadvise = real_advise
-        evict._refused = real_refuse
+    monkeypatch.setattr(os, "posix_fadvise", advise, raising=False)
+    monkeypatch.setattr(os, "POSIX_FADV_DONTNEED", 0, raising=False)
+    monkeypatch.setattr(evict, "_refused", lambda item: "")
+    assert advise_tree(str(many)) == 1
     assert calls == []
 
     reset_for_tests()
@@ -251,3 +241,11 @@ def test_repo_and_revision_resolve_one_snapshot(monkeypatch, tmp_path) -> None:
     assert seen == []
     assert "no specific model snapshot" in public_run(run)["nodes"][0]["evict_warning"]
     reset_for_tests()
+
+
+def test_evict_skips_when_posix_fadvise_absent(monkeypatch, tmp_path) -> None:
+    weight = tmp_path / "layer.safetensors"
+    weight.write_bytes(b"weights")
+    monkeypatch.setattr(evict, "_refused", lambda path: "")
+    monkeypatch.delattr(os, "posix_fadvise", raising=False)
+    assert advise_tree(str(weight)) == 0

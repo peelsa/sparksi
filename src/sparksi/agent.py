@@ -1822,9 +1822,15 @@ def _write_run(state: dict) -> None:
 
 
 def _pid_alive(pid: int) -> bool:
-    if not isinstance(pid, int) or pid <= 1:
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
         return False
-    return Path(f"/proc/{pid}").exists()
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (ProcessLookupError, OSError):
+        return False
+    return True
 
 
 def _log_tail(path: Path, lines: int = 80) -> str:
