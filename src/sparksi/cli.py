@@ -738,9 +738,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     iu = sub.add_parser(
         "install-unit",
-        help="print a user systemd unit; does not enable or start anything",
+        help="print a user systemd unit (requires --print); does not write, enable, or start anything",
     )
-    iu.add_argument("--print", action="store_true", help="write the unit to stdout")
+    iu.add_argument(
+        "--print",
+        action="store_true",
+        help="required; write the unit to stdout without writing, enabling, or starting anything",
+    )
     iu.add_argument("--unit", choices=("controller", "announce"), default="controller")
     iu.add_argument("--prefix", default="/home/USER/src/sparksi", help="controller WorkingDirectory and venv prefix")
     iu.add_argument("--node-id", default="a", help="announcer SPARKSI_NODE_ID (a config [[nodes]] id)")
