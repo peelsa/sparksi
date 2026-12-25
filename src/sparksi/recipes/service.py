@@ -42,7 +42,18 @@ from sparksi.recipes.folder import Resolved, check_sparks, copy_to_sparks, resol
 from sparksi.recipes.pins import pin_conflicts
 from sparksi.recipes.pinned import FABRIC_ONLY, apply_overrides, apply_token_cache, fabric_only, folder_files, render_pinned, validate_pinned
 from sparksi.recipes.render import render
-from sparksi.recipes.runs import get_run, list_runs, pop_run_view, public_run, push_run_view, refresh_run, start_rendered, stop_recorded
+from sparksi.recipes.runs import (
+    get_run,
+    list_runs,
+    pop_run_view,
+    public_run,
+    push_run_view,
+    reconcile_ready_runs,
+    refresh_run,
+    resume_watches,
+    start_rendered,
+    stop_recorded,
+)
 from sparksi.recipes.store import active_recipe_name, folder_names, folder_path, is_folder_recipe, load_recipe, save_recipe
 from sparksi.recipes.validate import (
     ENGINES,
@@ -1414,9 +1425,16 @@ def plan_model(
     *,
     query: dict[str, Any] | None = None,
 ) -> tuple[int, dict[str, Any]]:
-    """Plan a start. Running containers are visible, but this call does not save a run."""
+    """Plan a start. Running containers are visible, but this call does not create a run.
+
+    A ready record whose containers have all left the Sparks is closed first,
+    so a dry run does not keep refusing a start for a model that is gone.
+    """
     if not valid_id(model_id):
         return 400, {"error": "bad model id", "conflicts": ["bad model id"]}
+    closed = False
+    if runner is not None:
+        closed = reconcile_ready_runs(runner)
     view: list[dict[str, Any]] = []
     if runner is not None:
         from sparksi.recipes.adopt import adoption_view
@@ -1424,9 +1442,13 @@ def plan_model(
         view = adoption_view(catalog, runner)
     push_run_view(view)
     try:
-        return _plan_model(catalog, runner, model_id, body, query=query)
+        code, payload = _plan_model(catalog, runner, model_id, body, query=query)
     finally:
         pop_run_view()
+    if isinstance(payload, dict):
+        payload = dict(payload)
+        payload["closed_ready"] = closed
+    return code, payload
 
 
 def _plan_model(
@@ -1661,6 +1683,8 @@ def preview_recipe(catalog: dict[str, Any], runner: Any, model_id: str, query: d
     recipe["form"] = payload.get("form") or form_for(str(recipe.get("engine") or ""))
     recipe["defaults"] = payload.get("defaults") or {}
     recipe["allowed_images"] = payload.get("allowed_images") or CFG.allowed_images()
+    if payload.get("closed_ready"):
+        recipe["closed_ready"] = True
     return 200, recipe
 
 
@@ -1832,6 +1856,9 @@ def begin_run(catalog: dict[str, Any], runner: Any, body: dict[str, Any]) -> tup
 def _begin_run(catalog: dict[str, Any], runner: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     model_id = str(body.get("id") or body.get("model_id") or "")
     code, payload = plan_model(catalog, runner, model_id, body)
+    if isinstance(payload, dict):
+        payload = dict(payload)
+        payload.pop("closed_ready", None)
     if not payload.get("ok"):
         return code, payload
     recipe = payload["recipe"]
@@ -1851,6 +1878,9 @@ def _begin_run(catalog: dict[str, Any], runner: Any, body: dict[str, Any]) -> tu
 
 
 def runs_index(runner: Any = None, catalog: dict[str, Any] | None = None) -> dict[str, Any]:
+    if runner is not None:
+        reconcile_ready_runs(runner)
+        resume_watches(runner)
     if runner is not None and catalog is not None:
         from sparksi.recipes.adopt import adopt_running
 
@@ -1874,6 +1904,9 @@ def run_one(run_id: str, runner: Any = None) -> tuple[int, dict[str, Any]]:
         return 404, {"error": "unknown run"}
     if runner is not None:
         try:
+            reconcile_ready_runs(runner)
+            resume_watches(runner)
+            run = get_run(run_id) or run
             run = refresh_run(run, runner)
         except Exception:  # noqa: BLE001
             pass

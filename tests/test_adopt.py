@@ -347,7 +347,7 @@ def test_adopted_real_usage_refuses_a_model_the_estimate_would_allow(monkeypatch
     class Present:
         def invoke(self, host, req, timeout=20):
             paths = {str(path): {"exists": True} for path in (req.get("paths") or [])}
-            return {"ok": True, "paths": paths, "listening": {}, "http": {}, "containers": []}
+            return {"ok": True, "paths": paths, "listening": {}, "http": {}, "containers": ["sparksi-wide"]}
 
         def capture(self, host, argv, timeout=8):
             return {"ok": True, "code": 0, "stdout": "{}", "stderr": ""}

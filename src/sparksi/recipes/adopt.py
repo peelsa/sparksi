@@ -336,28 +336,9 @@ def containers_gone(run: dict[str, Any], runner: Any) -> bool:
     """True when every adopted container is absent from a successful probe."""
     if str(run.get("started_by") or "") != "external" or runner is None:
         return False
-    from sparksi.jobs import _probe_node
+    from sparksi.recipes.runs import containers_all_gone
 
-    saw = False
-    for node in run.get("nodes") or []:
-        if not isinstance(node, dict):
-            continue
-        name = str(node.get("container") or "")
-        host = str(node.get("host") or "")
-        if not name or not host:
-            continue
-        try:
-            probe = _probe_node(runner, host, None, None)
-        except Exception:  # noqa: BLE001 — an unread node is not proof the container died
-            return False
-        containers = probe.get("containers") if isinstance(probe, dict) else None
-        if containers is None:
-            return False
-        saw = True
-        names = {str(item) for item in containers}
-        if name in names or any(item.endswith("/" + name) for item in names):
-            return False
-    return saw
+    return containers_all_gone(run, runner) is True
 
 
 def _live_external(runner: Any, *, watch: bool) -> None:

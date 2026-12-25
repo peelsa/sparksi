@@ -408,7 +408,14 @@ class Fake:
                 if self.health and host == HEAD:
                     listening[str(port)] = True
                     http[str(port)] = {"status": 200, "path": "/health"}
-            return {"ok": True, "paths": paths, "listening": listening, "http": http, "containers": [f"sparksi-x-{port}" for port in (req.get("ports") or [])]}
+            names = []
+            for started_host, argv in self.started:
+                if started_host != host or "--name" not in argv:
+                    continue
+                names.append(str(argv[argv.index("--name") + 1]))
+            if not names and not self.started:
+                names = [f"sparksi-x-{port}" for port in (req.get("ports") or [])]
+            return {"ok": True, "paths": paths, "listening": listening, "http": http, "containers": names}
         if op == "run":
             self.started.append((host, list(req.get("argv") or [])))
             return {"ok": True, "phase": "running", "run_id": req.get("run_id")}

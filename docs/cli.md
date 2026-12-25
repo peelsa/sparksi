@@ -45,7 +45,9 @@ These commands talk only to the controller HTTP API. They never call Docker.
 free-memory check, port conflicts, duplicate refusal, two-Spark pairing, and
 adoption of a matching container that is already running. A recipe that is
 already ready, including an adopted container, makes `start` exit 0 without
-starting a second copy. Off-limits ports (8188 with the `video-service` preset) and protected services are refused.
+starting a second copy, but only while that run is still up. A ready record
+whose containers have all left the Sparks, or whose nameless serve port is
+down, is closed, and `start` loads the recipe again. Off-limits ports (8188 with the `video-service` preset) and protected services are refused.
 
 Global flags go before the command:
 

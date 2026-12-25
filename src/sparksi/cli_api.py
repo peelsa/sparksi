@@ -426,9 +426,18 @@ def cmd_start(args: Any) -> int:
             return _refused(args, controller, recipe_id, blocked)
         current = _active(controller.runs(), recipe_id)
         if current and str(current.get("phase") or "") == "ready":
-            payload = _start_payload(recipe_id, ok=True, already=True, run=_present(current))
-            _emit(payload, args.json, f"{recipe_id} is already running", secret=controller.secret, ok=True)
-            return 0
+            # GET /api/runs can still show a recorded ready phase before the
+            # nodes answer. A plan re-probes the containers and closes a gone
+            # run, and it does not need the lock.
+            _code, planned = controller.plan(recipe_id, getattr(args, "ctx", None))
+            conflicts = planned.get("conflicts") if isinstance(planned, dict) else None
+            # Exclusive-group refusals also say "already running", but for another
+            # model. Only this recipe's duplicate-start sentence means it is still up.
+            if any("stop it first or use Restart with changes" in str(item) for item in conflicts or []):
+                current = _active(controller.runs(), recipe_id) or current
+                payload = _start_payload(recipe_id, ok=True, already=True, run=_present(current))
+                _emit(payload, args.json, f"{recipe_id} is already running", secret=controller.secret, ok=True)
+                return 0
         code, started = controller.start(recipe_id, getattr(args, "ctx", None))
     except ConnectionError as exc:
         _emit(_start_payload(recipe_id, ok=False, error=str(exc)), args.json, str(exc), secret=controller.secret, ok=False)
