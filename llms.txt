@@ -16,7 +16,7 @@ Sparksi is the Peelsa model manager for NVIDIA DGX Spark (one to four Sparks). A
 
 ## Optional
 
-- [Deployment](docs/deploy.md): systemd user units, announcer, firewall, SSH, sudo.
+- [Deployment](docs/deploy.md): systemd user units (Linux), launchd note (macOS), announcer, firewall, SSH, sudo.
 - [Architecture](docs/architecture.md): Modules and rules.
 - [Telemetry](docs/telemetry.md): Durable telemetry files and API.
 - [Staging](docs/stage.md): Read-only staging feed.

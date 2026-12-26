@@ -60,6 +60,46 @@ A unit that is already enabled keeps running. The cut-over is a hand step:
 disable that unit, install `sparksi.service`, then enable the new one. Do
 not enable both. They would start two controllers.
 
+## macOS controller (`launchd`)
+
+On macOS, `systemd --user` is not used. Place a minimal LaunchAgent plist at
+`~/Library/LaunchAgents/com.peelsa.sparksi-controller.plist`, replacing
+`/path/to/sparksi` with your checkout path:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.peelsa.sparksi-controller</string>
+  <key>WorkingDirectory</key>
+  <string>/path/to/sparksi</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/path/to/sparksi/.venv/bin/sparksi</string>
+    <string>serve</string>
+    <string>--port</string>
+    <string>7500</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+</dict>
+</plist>
+```
+
+Load it manually when you are ready:
+
+```bash
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.peelsa.sparksi-controller.plist
+```
+
+When `$XDG_RUNTIME_DIR` is unset and `/run/user/<uid>` does not exist, runtime
+state defaults to `~/.local/state/sparksi`.
+
 ## Node announcer user unit
 
 The announcer script holds no node id and no address. Those come from the
@@ -110,7 +150,7 @@ The controller listens for announce datagrams on UDP 7501 (the
 tailnet addresses, not from the LAN:
 
 ```
-# example packet filter on the controller
+# example nftables packet filter on the controller (Linux)
 udp dport 7501 ip saddr { 100.64.0.11, 100.64.0.12 } accept
 udp dport 7501 drop
 ```

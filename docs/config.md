@@ -138,7 +138,7 @@ Settings for the controller process itself.
 | `ui_port` | UI port. Default `7500`. |
 | `announce_port` | UDP port for announce packets. Default `7501`. The listener binds this machine's tailnet address. |
 | `reserved_ports` | Ports a recipe may not use. |
-| `state_dir` | Runtime state. Default `$XDG_RUNTIME_DIR/sparksi`. `sparksi serve --state-dir` overrides it for that process. |
+| `state_dir` | Runtime state. Default fallback order: `$XDG_RUNTIME_DIR/sparksi`, then `/run/user/<uid>/sparksi` if that directory exists, then `~/.local/state/sparksi`. `sparksi serve --state-dir` overrides it for that process. |
 | `catalog` | Catalog file. Default `~/.config/sparksi/catalog.yaml`. |
 | `recipes_dir` | Recipe directory. Default `$XDG_CONFIG_HOME/sparksi/recipes`. `SPARKSI_RECIPES_DIR` wins. |
 | `metrics_url` | Optional VictoriaMetrics address for token counts. |

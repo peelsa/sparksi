@@ -18,7 +18,7 @@ CI runs on pull requests and pushes to the branches listed in `.github/workflows
 
 - **identity-guard** — `python scripts/check_identifiers.py .`
 - **stdlib-guard** — `python scripts/check_stdlib.py .` — `src/sparksi/agent.py` and `announce.py` import only the standard library
-- **lint** — `ruff check src tests scripts` (ruff 0.17.2, rules E and F)
+- **lint** — `ruff check src tests scripts` (ruff 0.17.7, rules E and F)
 - **ui-colors** — `python scripts/check_ui_colors.py`
 - **design-detect** — `scripts/check_design.py` on the dashboard HTML
 - **gitleaks** — secret scan
