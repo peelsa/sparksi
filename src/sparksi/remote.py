@@ -91,7 +91,7 @@ def _mux_dir() -> Path | None:
             return None
         if st.st_mode & 0o077:
             return None
-        if len(str(d)) > 45:  # + "/%C" (41) + ssh's temp suffix (17) must fit a 108-byte socket path
+        if len(os.fsencode(d)) > 43:  # + "/%C" (41) + ssh temp suffix (17) + NUL (1) must fit 104-byte BSD sun_path
             return None
     except OSError:
         return None

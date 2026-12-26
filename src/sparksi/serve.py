@@ -610,10 +610,18 @@ def note_activity(kind: str, message: str, machine: str = "") -> None:
         return
 
 
+def _short_hostname(raw: str) -> str:
+    text = raw.strip()
+    if text.lower().endswith(".local"):
+        return text[:-6]
+    return text
+
+
 def on_controller() -> bool:
     """True on the machine that runs the announce listener and controller bind."""
     name = CFG.controller_name
-    return env("SPARKSI_CONTROLLER_MODE") == name or socket.gethostname() == name
+    host = socket.gethostname()
+    return env("SPARKSI_CONTROLLER_MODE") == name or host == name or _short_hostname(host) == name
 
 
 def parse_bind(values: list[str] | None) -> list[str] | None:

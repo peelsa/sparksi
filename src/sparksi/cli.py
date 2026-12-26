@@ -207,12 +207,6 @@ def cmd_apply(args: argparse.Namespace) -> int:
     if args.commit:
         # Re-probe immediately before mutate (the protected video service stays exempt).
         plan, wanted, snap = _make_plan(cat, spec, lock, truth, err)
-        if any(
-            r.get("resident") and (protect.is_video_id(r.get("id")) or protect.is_off_limits(r.get("port")))
-            for r in snap["residents"]
-        ):
-            # Protected video service up: keep it in the exempt set by rebuilding; never stop it.
-            pass
         plan = apply_commit(
             cat,
             plan,
