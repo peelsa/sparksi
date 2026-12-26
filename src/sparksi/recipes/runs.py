@@ -758,6 +758,13 @@ def _note_external(run: dict[str, Any], text: str) -> dict[str, Any]:
     return _save(run)
 
 
+def _safe_port(run: dict[str, Any]) -> int:
+    try:
+        return int(run.get("port") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _stop_ok(result: Any) -> bool:
     """A side counts as stopped only when its stop answered ok.
 
@@ -897,7 +904,7 @@ def _tick(run: dict[str, Any], runner: Any, *, now: float | None = None) -> dict
         if gone is not None:
             return gone
         run = get_run(run_id) or run
-    if protect.is_off_limits(int(run.get("port") or 0)):
+    if protect.is_off_limits(_safe_port(run)):
         run["phase"] = "failed"
         run["ok"] = False
         run["error"] = "port 8188 is off limits"
@@ -948,11 +955,17 @@ def _tick(run: dict[str, Any], runner: Any, *, now: float | None = None) -> dict
     if pair and external:
         return _note_external(run, _side_stopped_note(str(pair.get("failed_side") or "")))
     if pair:
+        failed_side = str(pair.get("failed_side") or "")
+        failed_host = ""
+        for node in run.get("nodes") or []:
+            if isinstance(node, dict) and str(node.get("role") or "") == failed_side and node.get("host"):
+                failed_host = str(node["host"])
+                break
         return _fail_run(
             run,
             str(pair.get("error") or "a side failed"),
-            side=str(pair.get("failed_side") or ""),
-            host=str(pair.get("failed_side") or ""),
+            side=failed_side,
+            host=failed_host or failed_side,
             stopped=list(pair.get("stopped_sides") or []),
         )
     host = str(step.get("host") or "")
@@ -1236,7 +1249,7 @@ def start_rendered(
     order = {role: index for index, role in enumerate(run["order"])}
     ordered = sorted(nodes, key=lambda node: order.get(node.get("role"), 99))
     for node in ordered:
-        if protect.is_off_limits(int(run.get("port") or 0)):
+        if protect.is_off_limits(_safe_port(run)):
             run["phase"] = "failed"
             run["ok"] = False
             run["error"] = "port 8188 is off limits"
@@ -1343,7 +1356,7 @@ def stop_recorded(run: dict[str, Any], runner: Any) -> dict[str, Any]:
     """
     with _STOP_LOCK:
         current = get_run(str(run.get("id") or "")) or dict(run)
-        if protect.is_off_limits(int(current.get("port") or 0)):
+        if protect.is_off_limits(_safe_port(current)):
             current["phase"] = "failed"
             current["ok"] = False
             current["error"] = "port 8188 is off limits"
@@ -1354,14 +1367,12 @@ def stop_recorded(run: dict[str, Any], runner: Any) -> dict[str, Any]:
         current["stop_requested"] = True
         current["ok"] = None
         current = _save(current)
-    free_at_stop: dict[str, float] = {}
     for node in current.get("nodes") or []:
         if not isinstance(node, dict) or _side_stopped(current, node):
             continue
         role = str(node.get("role") or "")
         free = _sample_free(runner, str(node.get("host") or ""))
         if role and free is not None:
-            free_at_stop[role] = free
             node["free_at_stop_gib"] = free
     current = _save(current)
     _audit("stop", f"unload {current.get('model_id') or ''}".rstrip(), phase="stopping")
@@ -1396,7 +1407,7 @@ def stop_recorded(run: dict[str, Any], runner: Any) -> dict[str, Any]:
             )
         except Exception as exc:  # noqa: BLE001 — a stuck "stopping" would block every retry
             result = {"ok": False, "error": f"stop failed: {exc}"}
-        if not isinstance(result, dict) or not result.get("ok", True):
+        if not _stop_ok(result):
             # Leave the node's phase alone: the UI keeps Unload live until every side is stopped.
             errors.append(str((result or {}).get("error") or "stop failed"))
             continue
