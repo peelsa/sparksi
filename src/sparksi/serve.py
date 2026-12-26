@@ -1066,9 +1066,19 @@ class Handler(BaseHTTPRequestHandler):
         self._send_body(code, text.encode(), "text/html; charset=utf-8")
 
     def _body_json(self) -> dict[str, Any]:
-        n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0:
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None or not str(raw_len).strip():
             return {}
+        try:
+            n = int(str(raw_len).strip())
+        except ValueError as exc:
+            raise _BadRequest("invalid Content-Length") from exc
+        if n < 0:
+            raise _BadRequest("invalid Content-Length")
+        if n == 0:
+            return {}
+        if n > MAX_BODY_BYTES:
+            raise _BadRequest("request body too large")
         raw = self.rfile.read(n)
         if not raw:
             return {}
@@ -1097,9 +1107,7 @@ class Handler(BaseHTTPRequestHandler):
         if is_page(path):
             self._send_body(200, page_html(path).encode(), "text/html; charset=utf-8", head=True)
             return
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
+        self._send_body(404, b'{"error":"not found"}', "application/json", head=True)
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
@@ -1411,8 +1419,12 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 logger().exception("could not write sparksi.toml")
                 return self._json(500, {"error": "could not write sparksi.toml"})
-            with open(cfg_path, "rb") as fh:
-                raw = tomllib.load(fh)
+            try:
+                with open(cfg_path, "rb") as fh:
+                    raw = tomllib.load(fh)
+            except OSError:
+                logger().exception("could not re-read sparksi.toml")
+                raw = options.with_value(raw, key, clean)
         finally:
             _NET_WRITE.release()
         logger().info("options: %s changed=%s", key, saved["changed"])
@@ -1828,6 +1840,8 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
             return self._json(404, {"error": "not found"})
+        except _BadRequest as exc:
+            return self._json(400, {"error": str(exc)})
         except Exception as e:
             logger().exception("POST %s failed", path)
             return self._json(500, {"error": str(e)})
@@ -1854,6 +1868,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(*refused)
             cat = load_catalog()
             return self._json(*write_recipe(hit[0], body, active_runner(cat)))
+        except _BadRequest as exc:
+            return self._json(400, {"error": str(exc)})
         except Exception as exc:
             logger().exception("PUT %s failed", path)
             return self._json(500, {"error": str(exc)})
@@ -1871,6 +1887,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(*delete_named(named[0], named[1]))
             self.send_error(501, "Unsupported method ('DELETE')")
             return None
+        except _BadRequest as exc:
+            return self._json(400, {"error": str(exc)})
         except Exception as exc:
             logger().exception("DELETE %s failed", path)
             return self._json(500, {"error": str(exc)})
@@ -1942,8 +1960,17 @@ def bind_listeners(port: int, hosts: list[str], factory) -> tuple[list, list[str
     return servers, pending
 
 
+# Maximum HTTP request body accepted by _body_json().
+MAX_BODY_BYTES = 1_048_576
+
+
+class _BadRequest(ValueError):
+    """Raised when an HTTP request header or body is invalid."""
+
+
 # Listeners for the running process. A test shuts these down from another thread.
 LISTENERS: list = []
+_LISTENERS_LOCK = threading.Lock()
 # Set when serve() returns so the background polls stop with this process.
 _STOP = threading.Event()
 
@@ -2088,7 +2115,8 @@ def serve(
         servers, pending = bind_listeners(port, bind, _factory)
         if not servers:
             raise Refused("no bind address succeeded")
-        LISTENERS[:] = servers
+        with _LISTENERS_LOCK:
+            LISTENERS[:] = servers
 
         def _token_loop() -> None:
             while not _STOP.is_set():
@@ -2118,7 +2146,10 @@ def serve(
                         continue
                     print(f"sparksi serve {host}:{port}", flush=True)
                     threading.Thread(target=srv.serve_forever, name=f"sparksi-{host}", daemon=True).start()
-                    servers.append(srv)
+                    with _LISTENERS_LOCK:
+                        servers.append(srv)
+                        if srv not in LISTENERS:
+                            LISTENERS.append(srv)
                 left = still
 
         if pending and not readonly:
@@ -2132,14 +2163,12 @@ def serve(
             threading.Thread(target=_warm_models, name="sparksi-warm-models", daemon=True).start()
 
         def _history_loop() -> None:
-            import time
-
             while not _STOP.is_set():
                 try:
                     sample_card(collector_card(), history_store(), activity_store())
                 except Exception:
                     pass
-                time.sleep(1)
+                _STOP.wait(1)
 
         threading.Thread(target=_history_loop, name="sparksi-history", daemon=True).start()
         try:
