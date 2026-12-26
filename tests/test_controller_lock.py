@@ -14,6 +14,16 @@ from sparksi import serve as serve_mod
 from sparksi.never import Refused
 
 
+@pytest.fixture(autouse=True)
+def _restore_state():
+    saved = dict(serve_mod.STATE.__dict__)
+    try:
+        yield
+    finally:
+        serve_mod.STATE.__dict__.clear()
+        serve_mod.STATE.__dict__.update(saved)
+
+
 def _stub_serve_env(monkeypatch, tmp_path, *, on_controller: bool = True):
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
