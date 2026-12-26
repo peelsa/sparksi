@@ -1228,7 +1228,13 @@ class Handler(BaseHTTPRequestHandler):
                 if bad:
                     return self._json(400, {"error": bad})
                 with using_recipe(model_hit[0], name):
-                    return self._json(*preview_recipe(cat, CachedReads(active_runner(cat)), model_hit[0], query))
+                    code, payload = preview_recipe(cat, CachedReads(active_runner(cat)), model_hit[0], query)
+                if isinstance(payload, dict) and payload.get("closed_ready"):
+                    READS.expire()
+                    SLOW_READS.expire()
+                    payload = dict(payload)
+                    payload.pop("closed_ready", None)
+                return self._json(code, payload)
             if path == "/api/runs":
                 if STATE.readonly or STATE.runs_fn is not None:
                     mirrored = STATE.runs_fn() if STATE.runs_fn is not None else {"runs": [], "stale": True, "source": "unavailable"}
@@ -1762,6 +1768,12 @@ class Handler(BaseHTTPRequestHandler):
                 runner = active_runner(cat)
                 with using_recipe(model_hit[0], name):
                     code, payload = plan_model(cat, CachedReads(runner) if preview else runner, model_hit[0], body)
+                # A plan can close a ready record whose workload has left. That
+                # write must age the cached run list, unlike a plan that only reads.
+                if isinstance(payload, dict) and payload.get("closed_ready"):
+                    self._read_only_post = False
+                    payload = dict(payload)
+                    payload.pop("closed_ready", None)
                 if preview and code == 400 and isinstance(payload, dict) and payload.get("verdict") == "REFUSE":
                     code = 200
                 return self._json(code, payload)
@@ -1983,6 +1995,14 @@ def serve(
             restore_job(STATE.runner, check=True, resume=True)
         except Exception:
             logger().exception("could not restore the in-flight job")
+        try:
+            from sparksi.recipes.runs import reconcile_ready_runs, resume_watches
+
+            runner = active_runner(catalog)
+            reconcile_ready_runs(runner)
+            resume_watches(runner)
+        except Exception:
+            logger().exception("could not resume recipe-run watches")
 
     def _factory(host: str, listen_port: int) -> DualServer:
         return DualServer((host, listen_port), Handler)

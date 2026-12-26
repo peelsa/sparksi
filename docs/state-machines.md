@@ -46,7 +46,7 @@ States: `starting`, `waiting_health`, `copying` is a node concern during launch,
 
 Events: start, health success, health failure, timeout, stop request, stop finished.
 
-Invariant: one `phase` string on the run record. The watch loop is the only writer.
+Invariant: one `phase` string on the run record. The watch loop is the usual writer. A ready run whose every recorded container is absent from a successful running-container list, or whose nameless serve port is down on a successful probe, is closed as `stopped`, including from a status poll or a start plan, so a controller restart that lost the watch thread cannot leave a dead run marked ready. An unknown probe does not close the run. `sparksi serve` reattaches the watch for each Sparksi-started run that is still active.
 
 Left implicit. The phase string is already the state, and the watch loop is the transition. A second enum beside it would have two writers.
 

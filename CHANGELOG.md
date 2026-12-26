@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A recipe run that is recorded `ready` is closed as `stopped` when every container it recorded has left a successful running-container list on its Sparks, or, when the run has no container name, when a successful probe shows its serve port down. `sparksi serve` reattaches the health watch for Sparksi-started runs that are still active, and `sparksi start` asks for a fresh plan when the run list still says ready, so a workload that exited outside Sparksi no longer blocks the next start. An unknown probe leaves the run ready.
+
 - Dashboard responses are compact JSON and are gzipped when the browser accepts gzip, so an open tab downloads much less on every poll. Images and fonts are sent as they are, and HEAD requests report the same headers as GET. The page now loads chart history once per Spark at startup instead of also fetching it for the default names, rewrites the hidden raw JSON panel only while it is open, and skips rebuilding the library table, archive list and token table, and redrawing the fleet chart, when nothing they show has changed.
 
 - Finished recipe runs (`stopped`, `failed`, `timed_out`, `cancelled`) are now capped to the 25 newest in memory and on disk (`recipe-runs/`), while active runs are never pruned, and `GET /api/runs` omits `log_tail` on `stopped` and `cancelled` runs. In the dashboard, `tickActivity` skips rebuilding the Activity list when events have not changed, and periodic background polls pause while the browser tab is hidden and refresh immediately when visible again.

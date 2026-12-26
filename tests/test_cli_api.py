@@ -324,11 +324,18 @@ def test_wait_ready_failed_and_timeout(api: _Box, monkeypatch: pytest.MonkeyPatc
 
 def test_start_is_idempotent_when_ready(api: _Box) -> None:
     api.runs = [_sample(phase="ready", started_by="external")]
+    api.plan_body = {
+        "ok": False,
+        "verdict": "REFUSE",
+        "conflicts": ["demo is already running — stop it first or use Restart with changes"],
+        "port": 8014,
+    }
     code, out, err = _call(api, ["start", "demo"])
     assert code == 0
     assert "already running" in out
     assert err == ""
     assert not any(item["path"] == "/api/runs" for item in api.posts)
+    assert any(item["path"].endswith("/plan") for item in api.posts)
 
     code, out, _err = _call(api, ["start", "demo", "--json"])
     body = json.loads(out)
@@ -336,6 +343,40 @@ def test_start_is_idempotent_when_ready(api: _Box) -> None:
     assert body["already"] is True
     assert body["run"]["started_by"] == "external"
     assert set(body["run"]) == _RUN_KEYS
+
+
+def test_start_does_not_trust_a_stale_ready_record(api: _Box) -> None:
+    api.runs = [_sample(phase="ready")]
+    api.plan_body = {"ok": True, "verdict": "READY", "conflicts": [], "port": 8014}
+    api.start_body = {"ok": True, "run": _sample(phase="waiting_health", run_id="fresh1")}
+    code, out, err = _call(api, ["start", "demo", "--json"])
+    body = json.loads(out)
+    assert code == 0
+    assert err == ""
+    assert body["already"] is False
+    assert any(item["path"] == "/api/runs" for item in api.posts)
+    assert "already running" not in out
+
+
+def test_start_does_not_treat_an_exclusive_conflict_as_already_running(api: _Box) -> None:
+    api.runs = [_sample(phase="ready")]
+    api.plan_body = {
+        "ok": False,
+        "verdict": "REFUSE",
+        "conflicts": ["other (Other Recipe) is already running"],
+        "port": 8014,
+    }
+    api.start_code = 400
+    api.start_body = {
+        "ok": False,
+        "conflicts": ["other (Other Recipe) is already running"],
+    }
+    code, out, _err = _call(api, ["start", "demo", "--json"])
+    body = json.loads(out)
+    assert code == 2
+    assert body["already"] is False
+    assert any(item["path"] == "/api/runs" for item in api.posts)
+    assert "already running" in body["error"]
 
 
 def test_stop_idempotent_and_wait_timeout(api: _Box, monkeypatch: pytest.MonkeyPatch) -> None:

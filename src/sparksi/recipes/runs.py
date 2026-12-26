@@ -25,6 +25,7 @@ from sparksi.jobs import _audit, _health_verdict, _pair_dead, _probe_node
 from sparksi.recipes.serve_port import other_serve_ports
 from sparksi.never import launcher_refusal
 from sparksi.recipes.memory import MEMORY_MARGIN_GIB, consider_peak, record_node_peak
+from sparksi.log import logger
 from sparksi.recipes.pinned import _cache_roots, flag_on, recipe_allows_roce, roots_for
 from sparksi.recipes.pinned import _under as _path_under
 
@@ -362,13 +363,185 @@ def _step(run: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _raw_runner(runner: Any) -> Any:
+    """The SSH/fake runner under CachedReads or HeartbeatReads wrappers."""
+    seen: set[int] = set()
+    while runner is not None and id(runner) not in seen:
+        seen.add(id(runner))
+        unwrap = getattr(runner, "unwrap", None)
+        if callable(unwrap):
+            runner = unwrap()
+            continue
+        inner = getattr(runner, "_runner", None)
+        if inner is not None and inner is not runner:
+            runner = inner
+            continue
+        break
+    return runner
+
+
+def _confirming_runner(run: dict[str, Any], runner: Any) -> Any:
+    """A runner whose missing-container probe is confirmed over the real runner."""
+    from sparksi.heartbeat import HeartbeatReads
+
+    raw = _raw_runner(runner)
+    if raw is None:
+        return runner
+    expect: dict[str, set[str]] = {}
+    for node in run.get("nodes") or []:
+        if isinstance(node, dict) and node.get("host") and node.get("container"):
+            expect.setdefault(str(node["host"]), set()).add(str(node["container"]))
+    return HeartbeatReads(raw, confirm_bad=True, expect=expect)
+
+
+def _container_listed(name: str, containers: list[Any]) -> bool:
+    names = {str(item) for item in containers}
+    return name in names or any(item.endswith("/" + name) for item in names)
+
+
+def containers_all_gone(run: dict[str, Any], runner: Any) -> bool | None:
+    """Whether every recorded container has left a successful running list.
+
+    True when every named side is absent. False when any named side is still
+    listed. None when no container name was recorded, a node could not be
+    asked, or the container list is unknown. A missing list is never treated
+    as gone.
+    """
+    if runner is None:
+        return None
+    probe_runner = _confirming_runner(run, runner)
+    saw = False
+    for node in run.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        name = str(node.get("container") or "")
+        host = str(node.get("host") or "")
+        if not name or not host:
+            continue
+        try:
+            probe = _probe_node(probe_runner, host, None, None)
+        except Exception:  # noqa: BLE001 — an unread node is not proof the container died
+            return None
+        if not isinstance(probe, dict) or probe.get("ok") is False:
+            return None
+        containers = probe.get("containers")
+        if containers is None:
+            return None
+        saw = True
+        if _container_listed(name, containers):
+            return False
+    if not saw:
+        return None
+    return True
+
+
+def _recorded_containers(run: dict[str, Any]) -> bool:
+    for node in run.get("nodes") or []:
+        if isinstance(node, dict) and str(node.get("container") or "") and str(node.get("host") or ""):
+            return True
+    return False
+
+
+def _lead_host(run: dict[str, Any]) -> str:
+    lead = _lead_role(run)
+    for node in run.get("nodes") or []:
+        if isinstance(node, dict) and node.get("role") == lead and node.get("host"):
+            return str(node["host"])
+    for node in run.get("nodes") or []:
+        if isinstance(node, dict) and node.get("host"):
+            return str(node["host"])
+    return ""
+
+
+def listen_gone(run: dict[str, Any], runner: Any) -> bool | None:
+    """Whether a ready run with no container name has left its serve port.
+
+    True when a successful probe shows the port down. False when it is still
+    listening. None when the port or host is missing, or the node could not
+    be asked. A failed probe is never treated as gone.
+    """
+    if runner is None:
+        return None
+    host = _lead_host(run)
+    try:
+        port = int(run.get("port") or 0)
+    except (TypeError, ValueError):
+        port = 0
+    if not host or port <= 0 or protect.is_off_limits(port):
+        return None
+    probe_runner = _confirming_runner(run, runner)
+    try:
+        probe = _probe_node(probe_runner, host, port, None)
+    except Exception:  # noqa: BLE001 — an unread node is not proof the server died
+        return None
+    if not isinstance(probe, dict) or probe.get("ok") is False:
+        return None
+    listening = probe.get("listening")
+    if not isinstance(listening, dict):
+        return None
+    from sparksi.jobs import _listening
+
+    return not _listening(probe, port)
+
+
+def settle_ready_if_gone(run: dict[str, Any], runner: Any) -> dict[str, Any] | None:
+    """Close a ready run whose workload has left the Sparks.
+
+    A named container must be absent from a successful running list. A run
+    with no container name is closed only when a successful probe shows its
+    serve port down. Starting and waiting_health stay as they are: the
+    workload may not be up yet. An unknown answer leaves the record ready.
+    The closed phase is ``stopped``, the same outcome as an adopted run
+    whose containers vanished.
+    """
+    run_id = str(run.get("id") or "")
+    current = get_run(run_id) or run
+    if str(current.get("phase") or "") != "ready":
+        return None
+    if _recorded_containers(current):
+        gone = containers_all_gone(current, runner)
+    else:
+        gone = listen_gone(current, runner)
+    if gone is not True:
+        return None
+    return _save(_stopped_copy(current))
+
+
+def reconcile_ready_runs(runner: Any) -> bool:
+    """Close every ready run whose workload is gone. Unknown answers stay ready.
+
+    Returns True when at least one record was closed.
+    """
+    if runner is None:
+        return False
+    closed = False
+    for run in list_runs():
+        if str(run.get("phase") or "") == "ready":
+            try:
+                if settle_ready_if_gone(run, runner) is not None:
+                    closed = True
+            except Exception:  # noqa: BLE001 — one unread run does not hide the rest
+                logger().exception("could not reconcile ready run %s", run.get("id"))
+    return closed
+
+
 def refresh_run(run: dict[str, Any], runner: Any) -> dict[str, Any]:
     """Ask the node agent for the latest log. A dark Spark does not drop the run.
 
-    Log lines are written onto the stored node records. The phase is left to the
-    watch thread, so a status poll cannot put an older phase back.
+    A ready run whose containers have all left a successful running list is
+    closed here, so a status poll after the watch thread is gone still tells
+    the truth. Other terminal phases stay with the watch thread. Log lines
+    are written onto the stored node records for a run that is still loading.
     """
-    if runner is None or run.get("phase") in _TERMINAL:
+    if runner is None:
+        return run
+    if run.get("phase") == "ready":
+        settled = settle_ready_if_gone(run, runner)
+        if settled is not None:
+            return settled
+        fresh = get_run(str(run.get("id") or ""))
+        return fresh or run
+    if run.get("phase") in _TERMINAL:
         return run
     _refresh_logs(run, runner)
     fresh = get_run(str(run.get("id") or ""))
@@ -719,6 +892,11 @@ def _tick(run: dict[str, Any], runner: Any, *, now: float | None = None) -> dict
     if run.get("phase") in _STOPPED or run.get("phase") in _USER_STOP:
         return run
     ready = run.get("phase") == "ready"
+    if ready:
+        gone = settle_ready_if_gone(run, runner)
+        if gone is not None:
+            return gone
+        run = get_run(run_id) or run
     if protect.is_off_limits(int(run.get("port") or 0)):
         run["phase"] = "failed"
         run["ok"] = False
@@ -858,13 +1036,49 @@ def _tick(run: dict[str, Any], runner: Any, *, now: float | None = None) -> dict
     return _save(run)
 
 
+def ensure_watch(run_id: str, runner: Any, pause: float = 3.0) -> None:
+    """Start the health watch for ``run_id`` if this process is not already watching it."""
+    if not run_id or runner is None:
+        return
+    # A status poll may hand in CachedReads. The watch must keep the real runner
+    # so a later bad beat is confirmed over SSH before it can close the run.
+    runner = _raw_runner(runner) or runner
+    with _LOCK:
+        if run_id in _THREADS:
+            return
+        _THREADS.add(run_id)
+    threading.Thread(target=_watch, args=(run_id, runner, pause), name=f"sparksi-run-{run_id}", daemon=True).start()
+
+
+def resume_watches(runner: Any, pause: float = 3.0) -> None:
+    """Reattach watches for Sparksi-started runs that are still active.
+
+    Adopted runs are watched from ``adopt_running``. A controller restart
+    reloads ready records from disk with no watch thread; without this, a
+    later container exit would leave the record ``ready``.
+    """
+    if runner is None:
+        return
+    runner = _raw_runner(runner) or runner
+    for run in list_runs():
+        phase = str(run.get("phase") or "")
+        if phase in _STOPPED or phase in _USER_STOP:
+            continue
+        if str(run.get("started_by") or "") == "external":
+            continue
+        ensure_watch(str(run.get("id") or ""), runner, pause)
+
+
 def _watch(run_id: str, runner: Any, pause: float) -> None:
     try:
         while True:
             run = get_run(run_id)
             if not run or run.get("phase") in _STOPPED or run.get("phase") in _USER_STOP:
                 return
-            tick(run, runner)
+            try:
+                tick(run, runner)
+            except Exception:  # noqa: BLE001 — one bad pass must not drop the watch
+                logger().exception("run watch %s", run_id)
             run = get_run(run_id)
             if not run or run.get("phase") in _STOPPED or run.get("phase") in _USER_STOP:
                 return
@@ -1090,10 +1304,7 @@ def start_rendered(
             if run.get("phase") not in _TERMINAL:
                 time.sleep(pause)
         return get_run(run_id) or run
-    with _LOCK:
-        if run_id not in _THREADS:
-            _THREADS.add(run_id)
-            threading.Thread(target=_watch, args=(run_id, runner, pause), name=f"sparksi-run-{run_id}", daemon=True).start()
+    ensure_watch(run_id, runner, pause)
     return get_run(run_id) or run
 
 

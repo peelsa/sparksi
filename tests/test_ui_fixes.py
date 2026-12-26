@@ -73,7 +73,7 @@ def test_saved_recipes_share_a_port_until_one_is_running(monkeypatch, tmp_path) 
     class PlanRunner:
         def invoke(self, host, req, timeout=20):
             paths = {str(path): {"exists": True} for path in (req.get("paths") or [])}
-            return {"ok": True, "paths": paths, "listening": {}, "http": {}}
+            return {"ok": True, "paths": paths, "listening": {}, "http": {}, "containers": ["sparksi-example", "sparksi-right"]}
 
         def capture(self, host, argv, timeout=8):
             if list(argv[:3]) == ["docker", "image", "inspect"]:
@@ -103,8 +103,8 @@ def test_saved_recipes_share_a_port_until_one_is_running(monkeypatch, tmp_path) 
         "phase": "ready",
         "started": time.time(),
         "nodes": [
-            {"role": "worker", "host": WORKER, "run_id": "left-run-worker", "stop_argv": ["docker", "stop", "sparksi-right"], "phase": "started"},
-            {"role": "head", "host": HEAD, "run_id": "left-run-head", "stop_argv": ["docker", "stop", "sparksi-example"], "phase": "started"},
+            {"role": "worker", "host": WORKER, "run_id": "left-run-worker", "container": "sparksi-right", "stop_argv": ["docker", "stop", "sparksi-right"], "phase": "started"},
+            {"role": "head", "host": HEAD, "run_id": "left-run-head", "container": "sparksi-example", "stop_argv": ["docker", "stop", "sparksi-example"], "phase": "started"},
         ],
     })
     code, blocked = plan_model(catalog, PlanRunner(), "right-model", {

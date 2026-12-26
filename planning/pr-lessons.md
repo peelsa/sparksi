@@ -6,6 +6,9 @@ one line: what was missed, and the check that would have caught it.
 - Apply a rule on every route that does the same job, not only the path
   in the report: the older API route, rename and Save as next to Save,
   and every writer of the same field.
+- A CLI start that re-plans a recorded `ready` run must match this recipe's
+  duplicate-start sentence, not any conflict that says "already running".
+  An exclusive-group refusal uses those words for another model.
 - Keep the page and the Python copies of a rule in agreement.
 - A failed, timed_out, cancelled, or half-up run can still have live
   sides; Unload, Restart, and stop must handle those, not only a clean
@@ -27,6 +30,7 @@ one line: what was missed, and the check that would have caught it.
 ## Backlog
 
 - `tests/test_ui.py`: `httpd.shutdown()` can hang while the server thread is blocked in `accept()`; fix the race, no retry.
+- `agent._pid_alive` reads `/proc/<pid>`, which macOS does not have, so a live native process is reported exited (`tests/test_recipes.py::test_agent_execs_argv_literally_and_refuses_8188`). Out of scope for the ready-run liveness PR.
 - Under systemd every log line reaches the journal twice (stderr and `SysLogHandler`); use one sink when `JOURNAL_STREAM` is set, with a test.
 - Hash-pin the Playwright npm install: `package.json`, `package-lock.json` and `npm ci`.
 - Add job timeouts to `release.yml`, `codeql.yml` and `scorecard.yml`, and hash-pin the `pip install build` in `release.yml`.
@@ -36,7 +40,6 @@ one line: what was missed, and the check that would have caught it.
 - Cache `serving_state._recipe_served` by recipe file mtime instead of reading every saved recipe on each `/api/runs` that needs a container to decide.
 - `tests/test_refresh_after_write.py`: wait on the refresh thread's done event instead of the fixed 4 s `_wait_for` budget, which a scheduler stall can exhaust.
 - With a bad `sparksi.toml` the problem prints twice (the import-time WARNING and the exit message); keep one. Also `python -m sparksi.stage_feed` and `evict` do not go through `cli.main`, so a bad file is not refused there (untested).
-- A run record can stay `ready` after both of its containers exit outside Sparksi; mark it gone (or stale) when every side's container has left the fresh container lists.
 - `heartbeat.answer_probe` answers a loopback probe from loopback and wildcard listeners only; give it the agent's own-tailnet fallback so a beat and an SSH probe agree on a server bound to the tailnet address.
 - `monitor.models._engine_port_tp` and the `monitor/peer.py` shell collector still read TP only from `TP=` / `TENSOR_PARALLEL_SIZE=`; give them the announcer's `--tp`, `--tensor-parallel-size` and `WORLD_SIZE` forms.
 - The memory estimate for a two-Spark pinned run can read about 20 GiB higher than the live peak (97 vs 117 GiB in one case); find which term (KV reserve, util or margin) is counted twice, with a test. Out of scope for the recipe-folder PRs.
