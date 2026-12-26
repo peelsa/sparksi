@@ -4,7 +4,7 @@
 
 [controller]
 name = "controller"                 # gethostname() of the machine running `sparksi serve`
-bind = ["127.0.0.1", "100.64.0.1"]  # loopback + tailnet address; LAN is refused
+bind = ["127.0.0.1", "100.64.0.1"]  # loopback + tailnet address; add LAN/WiFi IPs to bind_deny to refuse them
 bind_deny = ["0.0.0.0", "::"]
 access_log = "slow"                 # request timing in the service log: "slow" (over 1 s), "all", or "off"
 monitor_upstream = ""               # optional read-only mirror: GET /api/monitor from e.g. "http://127.0.0.1:7500" (loopback or tailnet only)
@@ -13,7 +13,7 @@ ui_port = 7500
 announce_port = 7501
 announce_addr = "100.64.0.1"
 reserved_ports = [8000, 8001, 8004, 8007, 8011]
-state_dir = ""                      # default: $XDG_RUNTIME_DIR/sparksi. `sparksi serve --state-dir` overrides this process only.
+state_dir = ""                      # default: $XDG_RUNTIME_DIR/sparksi, or ~/.local/state/sparksi if unset. `sparksi serve --state-dir` overrides this process only.
 catalog = "~/.config/sparksi/catalog.yaml"
 recipes_dir = ""                    # default: $XDG_CONFIG_HOME/sparksi/recipes. SPARKSI_RECIPES_DIR wins.
 metrics_url = "http://127.0.0.1:8428"   # optional VictoriaMetrics

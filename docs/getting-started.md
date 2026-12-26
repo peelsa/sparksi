@@ -10,7 +10,7 @@ Sparksi is the Peelsa model manager for NVIDIA DGX Spark. One controller process
 - Key-based SSH from the controller to each Spark. `ssh -o BatchMode=yes <spark> true` must succeed without a prompt.
 - A tailnet (for example Tailscale) between controller and Sparks. The dashboard listens on loopback plus one tailnet address. `0.0.0.0`, `::` and `*` are always refused; see [Listen addresses](config.md#listen-addresses) for the deny lists.
 
-The controller can run on the head Spark. In that case give that Spark `ssh = "local"` in the configuration. It can also run on another machine on the tailnet.
+The controller can run on Linux or macOS, while the Sparks/nodes run Linux. The controller can run on the head Spark; in that case give that Spark `ssh = "local"` in the configuration. It can also run on another machine on the tailnet.
 
 ## Install
 
@@ -103,9 +103,9 @@ Then print a user systemd unit for that Spark and install it there yourself:
 
 Allow UDP 7501 on the controller only from the Sparks' tailnet addresses.
 
-## Run as a user service
+## Run as a user service (Linux)
 
-Print a user unit for the controller, review it, then enable it:
+On Linux, print a `systemd --user` unit for the controller, review it, then enable it:
 
 ```sh
 mkdir -p ~/.config/systemd/user
@@ -118,7 +118,7 @@ systemctl --user enable --now sparksi-controller.service
 
 `install-unit` only prints. It never enables or starts anything.
 
-Full steps, including the firewall and SSH checks, are in [deploy.md](deploy.md).
+Full steps, including the firewall, SSH checks, and the macOS `launchd` controller note, are in [deploy.md](deploy.md#macos-controller-launchd).
 
 ## Next steps
 
