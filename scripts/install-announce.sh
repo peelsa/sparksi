@@ -89,7 +89,7 @@ if [[ ! -f "${SRC}" ]]; then
   exit 2
 fi
 
-payload="$(base64 -w 0 "${SRC}")"
+payload="$(base64 < "${SRC}" | tr -d '\n')"
 ssh -o BatchMode=yes -o ConnectTimeout=8 -- "${HOST}" bash -s -- "${DEST}" "${payload}" <<'EOS'
 set -euo pipefail
 dest="$1"
