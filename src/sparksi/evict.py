@@ -90,7 +90,8 @@ def _advise(path: str) -> None:
         flags |= os.O_NOFOLLOW
     fd = os.open(path, flags)
     try:
-        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        if hasattr(os, "posix_fadvise"):
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
     finally:
         os.close(fd)
 
