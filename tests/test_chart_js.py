@@ -89,7 +89,7 @@ def test_chart_source_keeps_the_fleet_rules() -> None:
     assert KEEP_SECS == 3600
     assert BUCKET_SECS == 1
     serve = (ROOT / "src" / "sparksi" / "serve.py").read_text(encoding="utf-8")
-    assert "time.sleep(1)" in serve
+    assert "_STOP.wait(1)" in serve
     assert "setInterval(tickHistory, 1000)" in html
 
 
