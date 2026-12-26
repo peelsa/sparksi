@@ -4,12 +4,15 @@
 
 from __future__ import annotations
 
+import fcntl
 import gzip
 import json
+import os
 import socket
 import threading
 import tomllib
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -25,7 +28,7 @@ from sparksi.apply import (
 from sparksi.catalog import CatalogError, load_catalog, load_yaml, model_inventory_path
 from sparksi.compat import deprecation_notes, with_legacy_fields
 from sparksi import protect
-from sparksi.lock import Lock
+from sparksi.lock import Lock, state_dir
 from sparksi.never import Refused, assert_bind_allowed, assert_serve_port
 from sparksi.probe import DOCKER_STATS_ARGV, docker_stats_gib, run_readonly, snapshot
 from sparksi.refresh import PENDING, Refreshing
@@ -1965,6 +1968,68 @@ def _start_mirror(own_port: int) -> None:
     logger().info("monitor mirror: GET %s%s every %.0f s", base, monitor_mirror.PATH, monitor_mirror.POLL_S)
 
 
+def _format_controller_holder(path: Path) -> str:
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return "unknown holder"
+    if not raw:
+        return "unknown holder"
+    try:
+        meta = json.loads(raw)
+    except ValueError:
+        return raw[:200]
+    if not isinstance(meta, dict):
+        return raw[:200]
+    parts = [f"{key}={meta[key]}" for key in ("pid", "host", "port", "started_at") if key in meta]
+    return " ".join(parts) if parts else raw[:200]
+
+
+def _acquire_controller_lock(port: int, node_ids: list[str]) -> int:
+    lock_path = state_dir() / "controller.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        holder = _format_controller_holder(lock_path)
+        raise Refused(f"controller lock already held ({holder}) at {lock_path}") from None
+    except Exception:
+        os.close(fd)
+        raise
+    meta = {
+        "pid": os.getpid(),
+        "host": socket.gethostname(),
+        "port": int(port),
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "node_ids": list(node_ids),
+    }
+    payload = (json.dumps(meta) + "\n").encode("utf-8")
+    try:
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, payload)
+    except Exception:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+        raise
+    return fd
+
+
+def _release_controller_lock(fd: int | None) -> None:
+    if fd is None:
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def serve(
     port: int = DEFAULT_PORT,
     hosts: list[str] | None = None,
@@ -1990,88 +2055,104 @@ def serve(
     STATE.lock = Lock()
     STATE.catalog = catalog
     STATE.readonly = bool(readonly)
+    node_ids = [node.id for node in CFG.nodes]
+    controller_lock_fd: int | None = None
     if not readonly:
-        try:
-            restore_job(STATE.runner, check=True, resume=True)
-        except Exception:
-            logger().exception("could not restore the in-flight job")
-        try:
-            from sparksi.recipes.runs import reconcile_ready_runs, resume_watches
-
-            runner = active_runner(catalog)
-            reconcile_ready_runs(runner)
-            resume_watches(runner)
-        except Exception:
-            logger().exception("could not resume recipe-run watches")
-
-    def _factory(host: str, listen_port: int) -> DualServer:
-        return DualServer((host, listen_port), Handler)
-
-    servers, pending = bind_listeners(port, bind, _factory)
-    if not servers:
-        raise Refused("no bind address succeeded")
-    LISTENERS[:] = servers
-
-    def _token_loop() -> None:
-        while not _STOP.is_set():
-            try:
-                poll_once()
-            except Exception:
-                pass
-            _STOP.wait(15)
-
-    def _warm_models() -> None:
-        try:
-            list_models(STATE.catalog)
-        except Exception:
-            pass
-
-    def _rebind() -> None:
-        left = list(pending)
-        while left and not _STOP.is_set():
-            _STOP.wait(2)
-            still: list[str] = []
-            for host in left:
-                try:
-                    srv = _factory(host, port)
-                except OSError as exc:
-                    print(f"sparksi serve: skip {host}:{port} ({exc})", flush=True)
-                    still.append(host)
-                    continue
-                print(f"sparksi serve {host}:{port}", flush=True)
-                threading.Thread(target=srv.serve_forever, name=f"sparksi-{host}", daemon=True).start()
-                servers.append(srv)
-            left = still
-
-    if pending and not readonly:
-        threading.Thread(target=_rebind, name="sparksi-rebind", daemon=True).start()
-
-    start_announce(announce and not readonly)
-    _start_mirror(int(port))
-    if not readonly:
-        monitor_hosts.start(list(CFG.raw.get("endpoints") or []), _STOP)
-        threading.Thread(target=_token_loop, name="sparksi-tokens", daemon=True).start()
-        threading.Thread(target=_warm_models, name="sparksi-warm-models", daemon=True).start()
-    def _history_loop() -> None:
-        import time
-
-        while not _STOP.is_set():
-            try:
-                sample_card(collector_card(), history_store(), activity_store())
-            except Exception:
-                pass
-            time.sleep(1)
-
-    threading.Thread(target=_history_loop, name="sparksi-history", daemon=True).start()
+        if not on_controller():
+            logger().warning(
+                "controller starting on non-controller host %s (configured=%s, node_ids=%s); "
+                "running a second writable controller risks split-brain",
+                socket.gethostname(),
+                CFG.controller_name,
+                ", ".join(node_ids) or "none",
+            )
+        controller_lock_fd = _acquire_controller_lock(int(port), node_ids)
     try:
-        extras = servers[1:]
-        for srv in extras:
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
-        servers[0].serve_forever()
-    except KeyboardInterrupt:
-        for srv in servers:
-            srv.shutdown()
+        if not readonly:
+            try:
+                restore_job(STATE.runner, check=True, resume=True)
+            except Exception:
+                logger().exception("could not restore the in-flight job")
+            try:
+                from sparksi.recipes.runs import reconcile_ready_runs, resume_watches
+
+                runner = active_runner(catalog)
+                reconcile_ready_runs(runner)
+                resume_watches(runner)
+            except Exception:
+                logger().exception("could not resume recipe-run watches")
+
+        def _factory(host: str, listen_port: int) -> DualServer:
+            return DualServer((host, listen_port), Handler)
+
+        servers, pending = bind_listeners(port, bind, _factory)
+        if not servers:
+            raise Refused("no bind address succeeded")
+        LISTENERS[:] = servers
+
+        def _token_loop() -> None:
+            while not _STOP.is_set():
+                try:
+                    poll_once()
+                except Exception:
+                    pass
+                _STOP.wait(15)
+
+        def _warm_models() -> None:
+            try:
+                list_models(STATE.catalog)
+            except Exception:
+                pass
+
+        def _rebind() -> None:
+            left = list(pending)
+            while left and not _STOP.is_set():
+                _STOP.wait(2)
+                still: list[str] = []
+                for host in left:
+                    try:
+                        srv = _factory(host, port)
+                    except OSError as exc:
+                        print(f"sparksi serve: skip {host}:{port} ({exc})", flush=True)
+                        still.append(host)
+                        continue
+                    print(f"sparksi serve {host}:{port}", flush=True)
+                    threading.Thread(target=srv.serve_forever, name=f"sparksi-{host}", daemon=True).start()
+                    servers.append(srv)
+                left = still
+
+        if pending and not readonly:
+            threading.Thread(target=_rebind, name="sparksi-rebind", daemon=True).start()
+
+        start_announce(announce and not readonly)
+        _start_mirror(int(port))
+        if not readonly:
+            monitor_hosts.start(list(CFG.raw.get("endpoints") or []), _STOP)
+            threading.Thread(target=_token_loop, name="sparksi-tokens", daemon=True).start()
+            threading.Thread(target=_warm_models, name="sparksi-warm-models", daemon=True).start()
+
+        def _history_loop() -> None:
+            import time
+
+            while not _STOP.is_set():
+                try:
+                    sample_card(collector_card(), history_store(), activity_store())
+                except Exception:
+                    pass
+                time.sleep(1)
+
+        threading.Thread(target=_history_loop, name="sparksi-history", daemon=True).start()
+        try:
+            extras = servers[1:]
+            for srv in extras:
+                threading.Thread(target=srv.serve_forever, daemon=True).start()
+            servers[0].serve_forever()
+        except KeyboardInterrupt:
+            for srv in servers:
+                srv.shutdown()
+        finally:
+            _STOP.set()
+            if STATE.mirror is not None:
+                STATE.mirror.stop.set()
     finally:
-        _STOP.set()
-        if STATE.mirror is not None:
-            STATE.mirror.stop.set()
+        _release_controller_lock(controller_lock_fd)
