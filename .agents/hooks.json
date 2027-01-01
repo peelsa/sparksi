@@ -1,0 +1,9 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "command": ".agents/hooks/stop-verify.sh"
+      }
+    ]
+  }
+}
