@@ -84,7 +84,7 @@ const { webkit } = require("playwright");
     await page.waitForFunction(() => document.querySelectorAll(".net-host").length === 3);
     out.note = await page.textContent("#discover-note");
     out.cards = await page.evaluate(() => Array.from(document.querySelectorAll(".net-host")).map((s) => ({
-      title: s.querySelector("h3").textContent,
+      title: s.querySelector("h2").textContent,
       role: s.querySelector(".net-role").textContent,
       items: Array.from(s.querySelectorAll("li")).map((li) => li.textContent),
       add: !!s.querySelector(".net-add"),
