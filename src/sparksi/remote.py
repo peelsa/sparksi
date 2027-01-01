@@ -75,7 +75,19 @@ def forget_failures() -> None:
 # otherwise pays a TCP connect, key exchange and login on the node.
 MASTER_RETRY_S = 30.0
 _MASTER_TRIED: dict[str, float] = {}
+_MASTER_INFLIGHT: dict[str, int] = {}
+_MASTER_GEN: dict[str, int] = {}
+_MASTER_LOCKS: dict[str, threading.Lock] = {}
 _MASTER_LOCK = threading.Lock()
+
+
+def _target_lock(target: str) -> threading.Lock:
+    with _MASTER_LOCK:
+        lock = _MASTER_LOCKS.get(target)
+        if lock is None:
+            lock = threading.Lock()
+            _MASTER_LOCKS[target] = lock
+        return lock
 
 
 def _mux_dir() -> Path | None:
@@ -118,14 +130,40 @@ def _ssh_opts(target: str, connect_timeout: int) -> list[str]:
 def _ensure_master(target: str, path: str) -> None:
     now = time.monotonic()
     with _MASTER_LOCK:
+        if target in _MASTER_INFLIGHT:
+            return
         if now - _MASTER_TRIED.get(target, float("-inf")) < MASTER_RETRY_S:
             return
+        gen = _MASTER_GEN.get(target, 0) + 1
+        _MASTER_GEN[target] = gen
+        _MASTER_INFLIGHT[target] = gen
         _MASTER_TRIED[target] = now
-    t = threading.Thread(target=_start_master, args=(target, path), daemon=True)
-    t.start()
+    try:
+        t = threading.Thread(target=_start_master, args=(target, path, gen), daemon=True)
+        t.start()
+    except RuntimeError:
+        with _MASTER_LOCK:
+            if _MASTER_INFLIGHT.get(target) == gen:
+                _MASTER_INFLIGHT.pop(target, None)
+            if _MASTER_GEN.get(target) == gen:
+                _MASTER_TRIED.pop(target, None)
 
 
-def _start_master(target: str, path: str) -> None:
+def _stop_master_cmd(target: str, path: str) -> None:
+    try:
+        subprocess.run(
+            ["ssh", "-o", f"ControlPath={path}", "-O", "stop", "--", target],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _start_master(target: str, path: str, gen: int | None = None) -> None:
     argv = [
         "ssh",
         "-o", "BatchMode=yes",
@@ -138,17 +176,36 @@ def _start_master(target: str, path: str) -> None:
         "-f", "-N",
         "--", target,
     ]
+    lock = _target_lock(target)
+    started = False
     try:
-        subprocess.run(
-            argv,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=20,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        pass
+        with lock:
+            if gen is not None:
+                with _MASTER_LOCK:
+                    if _MASTER_GEN.get(target, 0) != gen:
+                        return
+            started = True
+            try:
+                subprocess.run(
+                    argv,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=20,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+            if gen is not None and started:
+                with _MASTER_LOCK:
+                    dropped = _MASTER_GEN.get(target, 0) != gen
+                if dropped:
+                    _stop_master_cmd(target, path)
+    finally:
+        if gen is not None:
+            with _MASTER_LOCK:
+                if _MASTER_INFLIGHT.get(target) == gen:
+                    _MASTER_INFLIGHT.pop(target, None)
 
 
 def _drop_master(target: str) -> None:
@@ -157,29 +214,24 @@ def _drop_master(target: str) -> None:
     ``-O stop`` (not ``exit``): calls already on the master finish normally,
     and the master leaves once they are done or the link is found dead
     (ServerAliveInterval x ServerAliveCountMax, 3 s x 2). The next call
-    connects on its own and starts a fresh master.
+    connects on its own and starts a fresh master once any in-flight start
+    exits.
     """
     path = _mux_path(target)
     if path is None:
         return
-    try:
-        subprocess.run(
-            ["ssh", "-o", f"ControlPath={path}", "-O", "stop", "--", target],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=3,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        pass
     with _MASTER_LOCK:
+        _MASTER_GEN[target] = _MASTER_GEN.get(target, 0) + 1
         _MASTER_TRIED.pop(target, None)
+    _stop_master_cmd(target, path)
 
 
 def forget_masters() -> None:
     with _MASTER_LOCK:
         _MASTER_TRIED.clear()
+        _MASTER_INFLIGHT.clear()
+        _MASTER_GEN.clear()
+        _MASTER_LOCKS.clear()
 
 
 def recipe_target_error(host_id: str, catalog: dict[str, Any] | None = None) -> str | None:

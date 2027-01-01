@@ -240,3 +240,163 @@ def test_a_timed_out_call_does_not_cut_others_on_that_node(tmp_path, monkeypatch
 
     remote.forget_failures()
     shutil.rmtree(short, ignore_errors=True)
+
+
+def test_concurrent_ensure_master_starts_only_one(tmp_path, monkeypatch):
+    short = Path(tempfile.mkdtemp(prefix="sx", dir="/tmp"))
+    monkeypatch.setattr(sparksi.lock, "state_dir", lambda: short)
+    monkeypatch.setitem(CFG.controller, "ssh_reuse", True)
+    entered = threading.Event()
+    release = threading.Event()
+    calls: list[list[str]] = []
+    calls_lock = threading.Lock()
+
+    def fake_run(argv, **kwargs):
+        with calls_lock:
+            calls.append(list(argv))
+        entered.set()
+        release.wait(timeout=5)
+        return None
+
+    monkeypatch.setattr(remote.subprocess, "run", fake_run)
+    try:
+        path = str(short / "ssh" / "%C")
+        callers = [threading.Thread(target=remote._ensure_master, args=("spark-a", path)) for _ in range(8)]
+        for t in callers:
+            t.start()
+        for t in callers:
+            t.join(timeout=5)
+        assert entered.wait(timeout=5)
+        # Even after MASTER_RETRY_S elapses, an in-flight start prevents a second spawn.
+        base = time.monotonic()
+        monkeypatch.setattr(remote.time, "monotonic", lambda: base + remote.MASTER_RETRY_S + 10.0)
+        remote._ensure_master("spark-a", path)
+        time.sleep(0.05)
+        with calls_lock:
+            assert len(calls) == 1
+        release.set()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and "spark-a" in remote._MASTER_INFLIGHT:
+            time.sleep(0.01)
+        assert "spark-a" not in remote._MASTER_INFLIGHT
+    finally:
+        release.set()
+        shutil.rmtree(short, ignore_errors=True)
+
+
+def test_direct_start_master_serialized_per_target(tmp_path, monkeypatch):
+    short = Path(tempfile.mkdtemp(prefix="sx", dir="/tmp"))
+    monkeypatch.setattr(sparksi.lock, "state_dir", lambda: short)
+    monkeypatch.setitem(CFG.controller, "ssh_reuse", True)
+    active = 0
+    max_active = 0
+    guard = threading.Lock()
+
+    def fake_run(argv, **kwargs):
+        nonlocal active, max_active
+        with guard:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.05)
+        with guard:
+            active -= 1
+        return None
+
+    monkeypatch.setattr(remote.subprocess, "run", fake_run)
+    try:
+        path = str(short / "ssh" / "%C")
+        threads = [threading.Thread(target=remote._start_master, args=("spark-a", path)) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+        assert max_active == 1
+    finally:
+        shutil.rmtree(short, ignore_errors=True)
+
+
+def test_drop_master_during_inflight_start_prevents_race_and_retires_stale(tmp_path, monkeypatch):
+    short = Path(tempfile.mkdtemp(prefix="sx", dir="/tmp"))
+    monkeypatch.setattr(sparksi.lock, "state_dir", lambda: short)
+    monkeypatch.setitem(CFG.controller, "ssh_reuse", True)
+    started = threading.Event()
+    release = threading.Event()
+    calls: list[list[str]] = []
+    calls_lock = threading.Lock()
+
+    def fake_run(argv, **kwargs):
+        with calls_lock:
+            calls.append(list(argv))
+        if "-N" in argv and not started.is_set():
+            started.set()
+            release.wait(timeout=5)
+        return None
+
+    monkeypatch.setattr(remote.subprocess, "run", fake_run)
+    try:
+        path = str(short / "ssh" / "%C")
+        remote._ensure_master("spark-a", path)
+        assert started.wait(timeout=5)
+
+        # Dropping must not block on the in-flight start.
+        t0 = time.monotonic()
+        remote._drop_master("spark-a")
+        assert time.monotonic() - t0 < 1.0
+
+        # A replacement start must NOT spawn while the dropped start is still in flight.
+        remote._ensure_master("spark-a", path)
+        time.sleep(0.05)
+        with calls_lock:
+            assert sum(1 for c in calls if "-N" in c) == 1
+            assert sum(1 for c in calls if "-O" in c and "stop" in c) == 1
+
+        # When the stale start finishes, it sends a trailing -O stop and clears in-flight state.
+        release.set()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and "spark-a" in remote._MASTER_INFLIGHT:
+            time.sleep(0.01)
+        assert "spark-a" not in remote._MASTER_INFLIGHT
+        with calls_lock:
+            assert sum(1 for c in calls if "-O" in c and "stop" in c) == 2
+
+        # Once the stale start has exited, a fresh start proceeds normally.
+        remote._ensure_master("spark-a", path)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            with calls_lock:
+                if sum(1 for c in calls if "-N" in c) == 2:
+                    break
+            time.sleep(0.01)
+        with calls_lock:
+            assert sum(1 for c in calls if "-N" in c) == 2
+    finally:
+        release.set()
+        shutil.rmtree(short, ignore_errors=True)
+
+
+def test_stale_queued_start_master_skips_ssh(env):
+    short, recorded = env
+    path = str(short / "ssh" / "%C")
+    remote._MASTER_GEN["spark-a"] = 2
+    remote._MASTER_INFLIGHT["spark-a"] = 1
+    remote._start_master("spark-a", path, gen=1)
+    assert recorded == []
+    assert "spark-a" not in remote._MASTER_INFLIGHT
+
+
+def test_ensure_master_cleans_up_when_thread_start_fails(env, monkeypatch):
+    short, recorded = env
+
+    class _FailingThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(remote.threading, "Thread", _FailingThread)
+    path = str(short / "ssh" / "%C")
+    remote._ensure_master("spark-a", path)
+    assert "spark-a" not in remote._MASTER_INFLIGHT
+    assert "spark-a" not in remote._MASTER_TRIED
+    assert recorded == []
