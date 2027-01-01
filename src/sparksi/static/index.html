@@ -597,6 +597,9 @@
     width: 100%;
     min-height: 462px;
   }
+  @media (min-width: 721px) {
+    #serving-lines { min-height: 173px; }
+  }
   #overview-chart .legend {
     display: flex;
     flex-direction: column;
@@ -817,7 +820,6 @@
     align-items: stretch;
     margin: 0 0 var(--s4);
     min-width: 0;
-    min-height: 173px;
   }
   .serving.is-shared { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
   .serve-box {
@@ -10837,8 +10839,8 @@
   }
   function tickModels() {
     bindModels();
-    var onModels = pageName().page === "models";
-    if (onModels) {
+    var needModels = pageName().page === "models" || !modelCards.length;
+    if (needModels) {
       jget("/api/models").then(function (r) {
         if (!r.ok || !r.body) return;
         modelCards = r.body.models || [];
@@ -10851,6 +10853,7 @@
         if (r.body.port_max) portMax = Number(r.body.port_max) || portMax;
         paintModelList();
         if (pageName().page === "models") paintModelSetup(filledKey.indexOf(modelPick + ":") !== 0);
+        else paintOverview();
       }).catch(function () {});
     }
     jget("/api/runs").then(function (r) {
