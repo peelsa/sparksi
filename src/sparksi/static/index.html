@@ -12,6 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="theme-color" content="#133B01"/>
+<meta name="description" content="Monitor and manage local LLM workloads across a one-to-four node cluster."/>
 <style>
   /* Inter, SIL Open Font License. See fonts/OFL.txt. Self-hosted; no CDN. */
   @font-face {
@@ -161,7 +162,18 @@
     width: 1px;
     background: var(--border);
   }
-  h2 {
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  h1, h2 {
     margin: 0 0 var(--s3);
     font-size: 22px;
     font-weight: 600;
@@ -364,17 +376,18 @@
   .library { margin-top: var(--s6); padding-top: var(--s5); border-top: 1px solid var(--border); }
   .library h2 { margin-bottom: var(--s4); }
   .sync { margin-top: var(--s5); }
+  .sync h2 { margin: 1em 0; font-size: 1.17em; font-weight: 700; letter-spacing: normal; line-height: 1.5; }
   .note-line { display: block; }
   .sync-state { font-weight: 600; }
   .sync-in_sync { color: var(--zest); }
   .sync-differs, .sync-missing { color: var(--accent); }
   .sync-unchecked, .sync-absent, .sync-present, .sync-not_in_storage { color: var(--muted); }
   .net-host { margin-top: var(--s4); padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
-  .net-host h3 { margin: 0; font-size: 15px; }
+  .net-host h2 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: normal; line-height: 1.5; }
   .net-role { color: var(--zest); font-weight: 600; }
   .net-host ul { margin: var(--s2) 0 0; padding-left: var(--s4); }
   #net-layout { margin: var(--s3) 0 var(--s4); padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-  #net-layout h3 { margin: 0 0 var(--s2); font-size: 15px; }
+  #net-layout h2 { margin: 0 0 var(--s2); font-size: 15px; font-weight: 700; letter-spacing: normal; line-height: 1.5; }
   .net-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s2) 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
   .net-row:first-child { border-top: 0; }
   .net-row strong { min-width: 9rem; }
@@ -980,7 +993,7 @@
   .mem .dials { display: flex; align-items: end; gap: 2.5px; flex: none; }
   .mem .gauge { width: 55px; max-width: none; margin: 0; }
   .mem .gauge figcaption { margin: 0; min-height: 0; font-size: 11.25px; line-height: 1.15; color: var(--muted); }
-  .mem .gauge .state { font-size: 11.25px; color: var(--muted-2); }
+  .mem .gauge .state { font-size: 11.25px; color: var(--muted); }
   .mem .val, .mem .temp { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 16.25px; font-weight: 600; color: var(--text); white-space: nowrap; }
   .mem.is-stale { border-style: dashed; border-color: var(--muted); }
   .mem.is-stale .val, .mem.is-stale .temp, .mem.is-stale .host { color: var(--muted); }
@@ -1045,7 +1058,7 @@
     color: var(--zest);
   }
   #opt-gpu-clocks { margin: var(--s4) 0 var(--s3); }
-  #opt-gpu-clocks h3 { margin: 0 0 var(--s2); font-size: 16px; line-height: 1.2; }
+  #opt-gpu-clocks h2 { margin: 0 0 var(--s2); font-size: 16px; font-weight: 700; letter-spacing: normal; line-height: 1.2; }
   #opt-gpu-clock-warning { font-weight: 600; color: var(--zest); margin: 0 0 var(--s2); }
 </style>
 </head>
@@ -1062,7 +1075,7 @@
   <a href="/tokens">Token totals</a>
   <a href="/activity">Activity</a>
 </nav>
-<div class="app-main" id="main">
+<main class="app-main" id="main">
 <header class="brandbar">
   <a class="brand" href="/">
     <img src="sparksi-wordmark-transparent.png" srcset="sparksi-wordmark-transparent.png 1x, sparksi-wordmark-transparent-2x.png 2x" alt="SparkSI" width="1107" height="306"/>
@@ -1075,6 +1088,7 @@
 <p class="note" id="page-note"></p>
 
 <div id="view-overview" class="view">
+  <h1 class="sr-only">Overview</h1>
   <div id="serving-lines" class="serving" aria-label="Running models"></div>
   <section id="unmanaged" class="unmanaged" aria-label="Models started outside Sparksi" hidden></section>
   <section class="chart" id="overview-chart" aria-label="Fleet history">
@@ -1134,7 +1148,7 @@
 </div>
 
 <div id="view-tokens" class="view" hidden>
-  <h2>Token totals</h2>
+  <h1>Token totals</h1>
   <p class="note">Today is the controller's local calendar day.</p>
   <div class="scroll">
     <table id="token-table">
@@ -1153,18 +1167,18 @@
 </div>
 
 <div id="view-activity" class="view" hidden>
-  <h2>Activity</h2>
+  <h1>Activity</h1>
   <ul id="activity-list"></ul>
 </div>
 
 <div id="view-archive" class="view" hidden>
-  <h2 id="archive-h">Archive and sync</h2>
+  <h1 id="archive-h">Archive and sync</h1>
   <p class="note" id="archive-store">Storage: Archive</p>
   <dl class="gb-summary" id="archive-gb" aria-label="Storage space"></dl>
   <p class="note" id="archive-job">No copy running.</p>
   <p class="note" id="archive-msg" aria-live="polite"></p>
   <div id="archive-list"></div>
-  <section class="sync" aria-labelledby="sync-h"><h3 id="sync-h">Sync with storage</h3>
+  <section class="sync" aria-labelledby="sync-h"><h2 id="sync-h">Sync with storage</h2>
   <p class="note">Compares each Spark with storage. It only reads; nothing is copied until you press Copy.</p>
   <button type="button" id="btn-sync-check">Check sync</button>
   <p class="note" id="sync-note" aria-live="polite"></p>
@@ -1172,10 +1186,10 @@
 </div>
 
 <div id="view-network" class="view" hidden>
-  <h2>Network</h2>
+  <h1>Network</h1>
   <p class="note">Discover looks at this machine's tailnet, its LAN neighbors and mDNS, then asks common inference ports what they serve. It only reads: one GET per port, no logins, nothing runs on the Sparks.</p>
   <section id="net-layout" aria-labelledby="net-layout-h">
-    <h3 id="net-layout-h">This setup</h3>
+    <h2 id="net-layout-h">This setup</h2>
     <div class="net-lockbar"><p class="lockword" id="net-lock-word"><span id="net-lock-text" aria-live="polite">Loading…</span><span class="lock-ttl" id="net-lock-ttl"></span></p><button type="button" class="lock" id="net-btn-lock" hidden>Lock</button><button type="button" class="lock" id="net-btn-unlock" hidden>Unlock</button></div>
     <p class="note" id="net-lock-msg"></p>
     <div id="net-layout-list"></div>
@@ -1187,10 +1201,10 @@
   <div id="discover-list"></div>
 </div>
 <div id="view-options" class="view" hidden>
-  <h2>Options</h2>
+  <h1>Options</h1>
   <p class="note">Optional features. Machines and roles are on the Network page. Settings Save changes one line of sparksi.toml and keeps a backup; nothing starts or stops. GPU clock caps are applied immediately and are not kept across a reboot.</p>
   <section id="opt-gpu-clocks" aria-labelledby="opt-gpu-clocks-h">
-    <h3 id="opt-gpu-clocks-h">GPU max clock</h3>
+    <h2 id="opt-gpu-clocks-h">GPU max clock</h2>
     <p class="note" id="opt-gpu-clock-warning">Don't change the clock during an active decode.</p>
     <div id="opt-gpu-clock-rows"></div>
   </section>
@@ -1201,14 +1215,14 @@
   <div class="models-page">
     <section class="model-list" aria-labelledby="models-h">
       <div class="models-head">
-        <h2 id="models-h">Model Manager</h2>
+        <h1 id="models-h">Model Manager</h1>
         <p class="lockword" id="lock-word"><span id="lock-text" aria-live="polite">Loading…</span><span class="lock-ttl" id="lock-ttl"></span></p>
         <button type="button" class="lock" id="btn-lock" hidden>Lock</button>
         <button type="button" class="lock" id="btn-unlock" hidden>Unlock</button>
       </div>
       <p class="note" id="lock-msg"></p>
       <div class="model-tools">
-        <input id="model-search" type="search" placeholder="Search models" autocomplete="off"/>
+        <input id="model-search" name="model-search" type="search" placeholder="Search models" aria-label="Search models" autocomplete="off"/>
         <select id="model-filter" aria-label="Filter models">
           <option value="all">All</option>
           <option value="run">Can run now</option>
@@ -1323,7 +1337,7 @@
 </div>
 
 <dialog id="model-confirm" aria-labelledby="model-confirm-title">
-  <h3 id="model-confirm-title"></h3>
+  <h3 id="model-confirm-title">Confirm action</h3>
   <dl class="confirm-facts">
     <dt>Model</dt><dd id="model-confirm-model"></dd>
     <dt>Machines</dt><dd id="model-confirm-machines"></dd>
@@ -1345,7 +1359,7 @@
 </dialog>
 <div id="view-library" class="view" hidden>
 <section class="library" aria-labelledby="lib-h">
-  <h2 id="lib-h">Library</h2>
+  <h1 id="lib-h">Library</h1>
   <p class="note" id="lib-state">Loading the library…</p>
   <div class="job" id="job-row">
     <span id="job-line">Loading…</span>
@@ -1378,7 +1392,7 @@
   <summary>JSON</summary>
   <pre id="json-out"></pre>
 </details>
-</div>
+</main>
 </div>
 
 <script>
@@ -3903,6 +3917,8 @@
     var caption = document.createElement("span");
     caption.textContent = "Max clock (MHz)";
     var input = document.createElement("input");
+    input.id = "gpu-clock-" + role;
+    input.name = "gpu-clock-" + role;
     input.type = "text";
     input.inputMode = "numeric";
     input.autocomplete = "off";
@@ -5895,7 +5911,7 @@
     hosts.forEach(function (host) {
       var section = document.createElement("section");
       section.className = "net-host";
-      var title = document.createElement("h3");
+      var title = document.createElement("h2");
       title.textContent = host.name || (host.ips || [])[0] || "unnamed";
       section.appendChild(title);
       var roleLine = document.createElement("p");
@@ -7016,6 +7032,7 @@
         value.textContent = "\u2014";
         row.appendChild(swatch);
         row.appendChild(label);
+        row.appendChild(document.createTextNode(" "));
         row.appendChild(value);
         function toggleSeries() {
           var id = role + ":" + metric.key;
@@ -7156,7 +7173,7 @@
         var raw = latestRaw(byRole[role], metric, start, now);
         var text = formatReading(metric, raw);
         setText(ui.series[role].readout[metric.key], text);
-        ui.series[role].rows[metric.key].setAttribute("aria-label", name + " " + metric.label + " " + text);
+        ui.series[role].rows[metric.key].setAttribute("aria-label", metric.label + " " + text + " (" + name + ")");
         parts.push(metric.label + " " + text);
       });
       summaryBits.push(name + " " + parts.join(", "));
@@ -8889,6 +8906,7 @@
       defCell.className = "col-default";
       var box2 = document.createElement("input");
       box2.type = "checkbox";
+      box2.name = "recipe-default";
       box2.className = "recipe-default-box";
       box2.checked = !!item.default;
       box2.setAttribute("aria-label", "Default: " + item.name);
@@ -9737,11 +9755,16 @@
       details.appendChild(summary);
       var holder = document.createElement("div");
       holder.id = id;
+      var nextIdx = 0;
       (items || []).forEach(function (value) {
+        var idx = nextIdx++;
         var line = document.createElement("div");
         line.className = "arg-row";
         var input = document.createElement("input");
         input.type = "text";
+        input.id = id + "-" + idx;
+        input.name = id + "[]";
+        input.setAttribute("aria-label", title + " " + (idx + 1));
         input.value = value;
         input.setAttribute("data-row", id);
         input.disabled = !!locked;
@@ -9767,10 +9790,14 @@
       add.textContent = "Add";
       add.hidden = !!locked;
       add.addEventListener("click", function () {
+        var idx = nextIdx++;
         var line = document.createElement("div");
         line.className = "arg-row";
         var input = document.createElement("input");
         input.type = "text";
+        input.id = id + "-" + idx;
+        input.name = id + "[]";
+        input.setAttribute("aria-label", title + " " + (idx + 1));
         input.setAttribute("data-row", id);
         input.addEventListener("change", function () { noteEdit(); schedulePreview(); });
         var remove = document.createElement("button");
