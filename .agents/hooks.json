@@ -1,0 +1,9 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "command": "./hooks/stop-verify.sh --engine agy"
+      }
+    ]
+  }
+}

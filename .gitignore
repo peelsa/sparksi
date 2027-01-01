@@ -33,6 +33,7 @@ targets.json
 # Tooling
 .opencode/
 opencode.json
+verify-output/
 
 # Local planning notes. Never commit, except the shared PR lessons file.
 planning/*

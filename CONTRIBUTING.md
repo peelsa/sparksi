@@ -25,9 +25,12 @@ CI runs on pull requests and pushes to the branches listed in `.github/workflows
 - **test** — `python -m pytest`
 - **webkit-scroll** — WebKit page regressions
 
+`./verify check` runs those guards, the test suite, a local package build, and the extra repo rules listed by `./verify --help`. `./verify seed` prepares the fixtures and pinned tools that command needs.
+
 Before pushing, run locally:
 
 ```sh
+./verify check
 python3 scripts/check_identifiers.py .
 python3 scripts/check_stdlib.py .
 ruff check src tests scripts

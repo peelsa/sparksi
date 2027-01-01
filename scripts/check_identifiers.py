@@ -77,7 +77,7 @@ HASHES = {
  ]
 }
 
-SKIP_DIRS = {".git", ".venv", "__pycache__", ".pytest_cache", "build", "dist", "planning"}
+SKIP_DIRS = {".git", ".venv", "__pycache__", ".pytest_cache", "build", "dist", "planning", "verify-output"}
 SKIP_FILES = {"LICENSE"}
 # Tracked files inside a skipped directory that are published and so are checked.
 SCAN_ANYWAY = {"planning/pr-lessons.md"}
@@ -87,6 +87,13 @@ IPV4_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
 TOKEN_RE = re.compile(r"[a-z0-9_]+(?:-[a-z0-9_]+)*")
 PLACEHOLDER = ipaddress.ip_network("100.64.0.0/24")
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
+# The harness standard requires these two sentences in AGENTS.md. They are
+# stripped before the denylist scan so the rest of the file is still checked.
+HARNESS_REQUIRED = (
+    "John decides. Nothing ships, merges, files, or gets paid for without his explicit OK.",
+    "Never commit passwords, API keys, tokens, account numbers, SSNs, EINs, or John's home address. Say where a secret lives, never what it is.",
+    "Never change global AGY settings without John's OK.",
+)
 
 
 def _h(s: str) -> str:
@@ -147,6 +154,8 @@ def main(argv: list[str]) -> int:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
+        for sentence in HARNESS_REQUIRED:
+            text = text.replace(sentence, "")
         hits = check_text(str(rel) + "\n" + text, extra)
         for hit in hits:
             print(f"{rel}: {hit}")

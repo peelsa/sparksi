@@ -76,6 +76,20 @@ python3 scripts/check_identifiers.py
 python3 scripts/check_stdlib.py
 ```
 
+## Verify
+
+`./verify` is the repo check tool. It uses fixture config and stubbed node commands. It does not talk to a live cluster.
+
+```sh
+./verify seed                 # fixtures, local .venv, pinned tools
+./verify run version          # also: config, install-unit, inventory, serve, refuse-load
+./verify screenshot overview  # PNG under verify-output/screenshots/
+./verify check                # every rule; non-zero if any rule fails
+./verify --help
+```
+
+`screenshot` renders the dashboard pages. `cli-help` renders CLI help text, because that output is not a dashboard page.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE). Copyright Peelsa.
