@@ -595,6 +595,10 @@
     column-gap: var(--s4);
     align-items: stretch;
     width: 100%;
+    min-height: 462px;
+  }
+  @media (min-width: 721px) {
+    #serving-lines { min-height: 173px; }
   }
   #overview-chart .legend {
     display: flex;
@@ -962,8 +966,9 @@
   .gauge .state { display: block; color: var(--muted); font-weight: 500; }
   /* The ribbon takes its own full-width row under the brand. */
   .brandbar { flex-wrap: wrap; }
+  .tile .num { display: block; min-height: 1.5em; }
   /* Ribbon sizes are the first cut scaled by 1.25. GiB and temp follow the dials. */
-  .mem-strip { display: flex; gap: 10px; min-width: 0; flex: 1 1 100%; order: 9; }
+  .mem-strip { display: flex; gap: 10px; min-width: 0; min-height: 73px; flex: 1 1 100%; order: 9; }
   .mem {
     display: flex;
     align-items: center;
@@ -1034,6 +1039,20 @@
   .opt-row input[type="text"] {
     width: 100%;
     max-width: 32rem;
+    min-height: 38px;
+    padding: 6px var(--s3);
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    color: var(--text);
+  }
+  .opt-row select {
+    min-height: 36px;
+    padding: 6px var(--s3);
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    color: var(--text);
   }
 
   .opt-save {
@@ -10820,19 +10839,23 @@
   }
   function tickModels() {
     bindModels();
-    jget("/api/models").then(function (r) {
-      if (!r.ok || !r.body) return;
-      modelCards = r.body.models || [];
-      serviceCards = r.body.services || [];
-      paintServices();
-      reservedPorts = {};
-      (r.body.reserved_ports || []).forEach(function (port) { reservedPorts[Number(port)] = true; });
-      (globalThis.sparksiOffLimits || []).forEach(function (p) { reservedPorts[Number(p)] = true; });
-      if (r.body.port_min) portMin = Number(r.body.port_min) || portMin;
-      if (r.body.port_max) portMax = Number(r.body.port_max) || portMax;
-      paintModelList();
-      if (pageName().page === "models") paintModelSetup(filledKey.indexOf(modelPick + ":") !== 0);
-    }).catch(function () {});
+    var needModels = pageName().page === "models" || !modelCards.length;
+    if (needModels) {
+      jget("/api/models").then(function (r) {
+        if (!r.ok || !r.body) return;
+        modelCards = r.body.models || [];
+        serviceCards = r.body.services || [];
+        paintServices();
+        reservedPorts = {};
+        (r.body.reserved_ports || []).forEach(function (port) { reservedPorts[Number(port)] = true; });
+        (globalThis.sparksiOffLimits || []).forEach(function (p) { reservedPorts[Number(p)] = true; });
+        if (r.body.port_min) portMin = Number(r.body.port_min) || portMin;
+        if (r.body.port_max) portMax = Number(r.body.port_max) || portMax;
+        paintModelList();
+        if (pageName().page === "models") paintModelSetup(filledKey.indexOf(modelPick + ":") !== 0);
+        else paintOverview();
+      }).catch(function () {});
+    }
     jget("/api/runs").then(function (r) {
       if (!r.ok || !r.body) {
         if (runsState !== "ok") runsState = "error";
@@ -10879,6 +10902,13 @@
       fn();
     };
   }
+  function whenOnPage(pages, fn) {
+    return function () {
+      if (pageHidden()) return;
+      if (pages.indexOf(pageName().page) === -1) return;
+      fn();
+    };
+  }
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) {
       chartHidden = true;
@@ -10887,11 +10917,11 @@
     }
     // Stagger tab-focus refreshes so switching back never slams the server at once.
     tickMonitor();
-    tickActivity();
-    setTimeout(whenVisible(tickModels), 150);
-    setTimeout(whenVisible(tickPower), 150);
-    setTimeout(whenVisible(tickHistory), 350);
-    setTimeout(whenVisible(tickFleet), 350);
+    whenOnPage(["activity"], tickActivity)();
+    setTimeout(whenOnPage(["overview", "models"], tickModels), 150);
+    setTimeout(whenOnPage(["overview"], tickPower), 150);
+    setTimeout(whenOnPage(["overview"], tickHistory), 350);
+    setTimeout(whenOnPage(["overview", "library", "archive", "models"], tickFleet), 350);
   });
   applyPage();
   paintFleetChart();
@@ -10906,28 +10936,28 @@
   loadConfig().then(function () {
     refresh();
     tickMonitor();
-    tickTokenLife();
+    whenOnPage(["tokens"], tickTokenLife)();
     tickTokens();
-    tickFleet();
-    tickJob();
-    tickActivity();
-    tickTelemetry();
-    tickPower();
-    tickModels();
-    tickUnmanaged();
-    setInterval(whenVisible(tickUnmanaged), 10000);
+    whenOnPage(["overview", "library", "archive", "models"], tickFleet)();
+    whenOnPage(["library", "archive", "models"], tickJob)();
+    whenOnPage(["activity"], tickActivity)();
+    whenOnPage(["overview"], tickTelemetry)();
+    whenOnPage(["overview"], tickPower)();
+    whenOnPage(["overview", "models"], tickModels)();
+    whenOnPage(["overview"], tickUnmanaged)();
+    setInterval(whenOnPage(["overview"], tickUnmanaged), 10000);
     setInterval(whenVisible(function () { refresh(); }), 20000);
-    setInterval(whenVisible(tickModels), 5000);
-    setInterval(tickMonitor, 1000);
+    setInterval(whenOnPage(["overview", "models"], tickModels), 5000);
+    setInterval(whenVisible(tickMonitor), 1000);
     setInterval(whenVisible(tickTokens), 5000);
     setInterval(whenVisible(paintLockTtl), 1000);
-    setInterval(whenVisible(tickFleet), 10000);
-    setInterval(whenVisible(tickJob), 3000);
-    setInterval(whenVisible(tickTokenLife), 30000);
-    setInterval(tickHistory, 1000);
-    setInterval(whenVisible(tickTelemetry), 30000);
-    setInterval(whenVisible(tickActivity), 5000);
-    setInterval(whenVisible(tickPower), 5000);
+    setInterval(whenOnPage(["overview", "library", "archive", "models"], tickFleet), 10000);
+    setInterval(whenOnPage(["library", "archive", "models"], tickJob), 3000);
+    setInterval(whenOnPage(["tokens"], tickTokenLife), 30000);
+    setInterval(whenOnPage(["overview"], tickHistory), 1000);
+    setInterval(whenOnPage(["overview"], tickTelemetry), 30000);
+    setInterval(whenOnPage(["activity"], tickActivity), 5000);
+    setInterval(whenOnPage(["overview"], tickPower), 5000);
   });
 })();
 </script>

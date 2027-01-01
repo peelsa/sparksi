@@ -90,7 +90,7 @@ def test_chart_source_keeps_the_fleet_rules() -> None:
     assert BUCKET_SECS == 1
     serve = (ROOT / "src" / "sparksi" / "serve.py").read_text(encoding="utf-8")
     assert "_STOP.wait(1)" in serve
-    assert "setInterval(tickHistory, 1000)" in html
+    assert 'setInterval(whenOnPage(["overview"], tickHistory), 1000)' in html
 
 
 def test_gaps_and_missing_readings_are_not_zeros() -> None:
@@ -251,7 +251,7 @@ def test_live_tick_makes_no_history_request(tmp_path, monkeypatch) -> None:
     assert out["kind"] == "live"
     assert out["requests"] == []
     html = INDEX_HTML.read_text(encoding="utf-8")
-    assert "setInterval(tickMonitor, 1000)" in html
+    assert "setInterval(whenVisible(tickMonitor), 1000)" in html
     assert "AbortController" in html
     assert "localStorage" not in html
     assert "indexedDB" not in html
