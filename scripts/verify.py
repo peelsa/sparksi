@@ -657,7 +657,7 @@ def rule_stdlib(rule: Rule) -> None:
 def rule_lint(rule: Rule) -> None:
     ruff = venv_bin("ruff")
     proc = subprocess.run(
-        [str(ruff), "check", "src", "tests", "scripts", "verify"],
+        [str(ruff), "check", "src", "tests", "scripts"],
         cwd=str(ROOT),
         check=False,
         capture_output=True,
@@ -1164,6 +1164,14 @@ def rule_lessons_format(rule: Rule) -> None:
     rule.add("lessons format ok")
 
 
+def hook_command_script(command: str, base: Path) -> Path | None:
+    parts = str(command).split()
+    if not parts:
+        return None
+    script = (base / parts[0]).resolve()
+    return script
+
+
 def rule_hooks_json(rule: Rule) -> None:
     path = ROOT / ".agents" / "hooks.json"
     try:
@@ -1171,20 +1179,107 @@ def rule_hooks_json(rule: Rule) -> None:
     except json.JSONDecodeError as exc:
         fail_block(rule, ".agents/hooks.json parses", str(exc))
         return
-    stop = (data.get("hooks") or {}).get("Stop") or (data.get("hooks") or {}).get("stop")
+    if "hooks" not in data or not isinstance(data.get("hooks"), dict):
+        fail_block(rule, ".agents/hooks.json has a top-level hooks object", "hooks object missing")
+        return
+    if "Stop" in data or "stop" in data:
+        fail_block(rule, "Stop lives under hooks, not at the top level", "top-level Stop found")
+        return
+    stop = data["hooks"].get("Stop")
     if not stop:
         fail_block(rule, "hooks.json has a Stop entry", "Stop missing")
         return
     command = stop[0].get("command") if isinstance(stop, list) else stop.get("command")
-    script = ROOT / str(command)
-    if not script.is_file() or not os.access(script, os.X_OK):
-        fail_block(rule, "Stop command points to an executable script", str(command))
+    if "--engine agy" not in str(command):
+        fail_block(rule, "AGY Stop command includes --engine agy", str(command))
+        return
+    script = hook_command_script(str(command), ROOT / ".agents")
+    if script is None or not script.is_file() or not os.access(script, os.X_OK):
+        fail_block(rule, "AGY Stop command resolves under .agents/ to an executable script", str(command))
         return
     body = script.read_text(encoding="utf-8")
-    if "3" not in body or "ATTEMPTS" not in body:
-        fail_block(rule, "stop script caps attempts at 3", "cap not found in script")
+    if "count" not in body or "-ge 3" not in body or "ATTEMPTS" not in body:
+        fail_block(rule, "stop script caps attempts at 3 with count >= 3", "cap not found in script")
+        return
+    cursor_path = ROOT / ".cursor" / "hooks.json"
+    if cursor_path.is_file():
+        try:
+            cursor = json.loads(cursor_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            fail_block(rule, ".cursor/hooks.json parses", str(exc))
+            return
+        cursor_stop = (cursor.get("hooks") or {}).get("stop")
+        if not cursor_stop:
+            fail_block(rule, ".cursor/hooks.json has a stop entry", "stop missing")
+            return
+        cursor_command = cursor_stop[0].get("command") if isinstance(cursor_stop, list) else cursor_stop.get("command")
+        if "--engine cursor" not in str(cursor_command):
+            fail_block(rule, "Cursor stop command includes --engine cursor", str(cursor_command))
+            return
+        cursor_script = hook_command_script(str(cursor_command), ROOT)
+        if cursor_script is None or not cursor_script.is_file():
+            fail_block(rule, "Cursor stop command resolves from the repo root", str(cursor_command))
+            return
+    selftest = subprocess.run(
+        [str(script), "--selftest"],
+        cwd=str(ROOT / ".agents"),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if selftest.returncode != 0:
+        fail_block(rule, "stop-verify.sh --selftest exits 0", selftest.stderr or selftest.stdout)
+        return
+    lines = [line for line in selftest.stdout.splitlines() if line.strip()]
+    shapes = []
+    for line in lines:
+        try:
+            shapes.append(json.loads(line))
+        except json.JSONDecodeError:
+            fail_block(rule, "selftest prints JSON shapes", line)
+            return
+    agy = next((item for item in shapes if item.get("decision") == "continue"), None)
+    cursor_shape = next((item for item in shapes if "followup_message" in item), None)
+    if agy is None or cursor_shape is None:
+        fail_block(rule, "selftest prints the AGY and Cursor red shapes", selftest.stdout)
+        return
+    reason = str(agy.get("reason") or "")
+    if "selftest-rule" not in reason:
+        fail_block(rule, "selftest reason names the failing rule", reason)
+        return
+    if "PASS" in reason or ": pass" in reason:
+        fail_block(rule, "selftest reason has no PASS lines", reason)
+        return
+    if reason.count("FENCE:") != 1 or reason.count("DEAD ENDS:") != 1:
+        fail_block(rule, "selftest reason has one FENCE and one DEAD ENDS", reason)
+        return
+    if "FAILED:" not in reason or reason.count("FAILED:") != 1:
+        fail_block(rule, "selftest reason is one flat failure block", reason)
         return
     rule.add("hooks.json ok")
+
+
+def rule_agent_frontmatter(rule: Rule) -> None:
+    folder = ROOT / ".agents" / "agents"
+    if not folder.is_dir():
+        fail_block(rule, ".agents/agents exists", "missing")
+        return
+    for path in sorted(folder.glob("*.md")):
+        data = parse_frontmatter(path.read_text(encoding="utf-8")) or {}
+        if "model" in data or "tools" in data:
+            fail_block(rule, "agent frontmatter has no model or tools key", f"{path.name}: {sorted(data)}")
+            return
+    doc = ROOT / "docs" / "agents" / "agy.md"
+    if not doc.is_file():
+        fail_block(rule, "docs/agents/agy.md exists", "missing")
+        return
+    text = doc.read_text(encoding="utf-8")
+    builder = "agy --model gemini-pro-orchestrator-neon --settings"
+    verifier = "agy --agent verifier --model claude-sonnet-5-5-medium"
+    if builder not in text or verifier not in text:
+        fail_block(rule, "agy.md has both launch commands", "launch command missing")
+        return
+    rule.add("agent frontmatter ok")
 
 
 RULES = (
@@ -1213,6 +1308,7 @@ RULES = (
     ("handoff-sections", rule_handoff_sections),
     ("lessons-format", rule_lessons_format),
     ("hooks-json", rule_hooks_json),
+    ("agent-frontmatter", rule_agent_frontmatter),
 )
 
 

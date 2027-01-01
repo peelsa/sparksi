@@ -21,6 +21,7 @@
 10. Problems inside the stated scope are fixed before you report. Problems outside the scope get one line in the backlog or lessons file and are named at the end of the report. Do not start a new branch or a new task for them in the same job.
 11. Reports state facts and evidence. Do not offer "want me to…" for work that is already in scope; do that work. Out-of-scope items are listed, not started.
 12. Finish-a-change procedure: [docs/agents/finish.md](docs/agents/finish.md).
+13. AGY launch notes: [docs/agents/agy.md](docs/agents/agy.md).
 
 ## Ownership
 

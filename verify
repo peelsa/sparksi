@@ -1,10 +1,54 @@
-#!/usr/bin/env python3
+#!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-"""Repo-root entry point for the Peelsa verify tool."""
+# Find Python 3.12 or newer, then run the verify tool.
 
-from __future__ import annotations
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 
-import runpy
-from pathlib import Path
+fail_python() {
+  cat <<EOF
+FAILED:    python-version
+EXPECTED:  Python 3.12 or newer
+SAW:       no usable interpreter on PATH or in the uv Python directory
+FENCE:     tests, assertions, AGENTS.md
+DEAD ENDS: python3.13, python3.12, uv cpython 3.12+, python3
+EOF
+  exit 2
+}
 
-runpy.run_path(str(Path(__file__).resolve().parent / "scripts" / "verify.py"), run_name="__main__")
+usable() {
+  candidate=$1
+  [ -n "$candidate" ] && [ -x "$candidate" ] || return 1
+  "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' 2>/dev/null
+}
+
+pick=""
+for name in python3.13 python3.12; do
+  found=$(command -v "$name" 2>/dev/null || true)
+  if usable "$found"; then
+    pick=$found
+    break
+  fi
+done
+
+if [ -z "$pick" ]; then
+  for found in "$HOME"/".local/share/uv/python"/cpython-3.1[2-9]*/bin/python3; do
+    if usable "$found"; then
+      pick=$found
+      break
+    fi
+  done
+fi
+
+if [ -z "$pick" ]; then
+  found=$(command -v python3 2>/dev/null || true)
+  if usable "$found"; then
+    pick=$found
+  fi
+fi
+
+if [ -z "$pick" ]; then
+  fail_python
+fi
+
+exec "$pick" "$ROOT/scripts/verify.py" "$@"

@@ -2,7 +2,7 @@
   "hooks": {
     "Stop": [
       {
-        "command": ".agents/hooks/stop-verify.sh"
+        "command": "./hooks/stop-verify.sh --engine agy"
       }
     ]
   }

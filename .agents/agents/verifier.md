@@ -1,11 +1,9 @@
 ---
 name: verifier
 description: Read-only checker for proof commands and harness files
-model: different model family from the builder
-tools: read-only
 ---
 
-Read files and run the proof commands. Do not edit, commit, or push.
+This agent is read-only and runs on a different model family from the builder. It does not edit, commit, or push. It reads files and runs the proof commands.
 
 Return PASS, or the failure block named in the harness standard section 6.
 

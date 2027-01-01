@@ -2,22 +2,22 @@
 
 ## Goal
 
-Add `./verify` and the Peelsa agent harness without dropping existing Sparksi agent rules.
+Add `./verify`, the agent harness, and the AGY hook and verifier fixes.
 
 ## Done
 
 - `./verify` seed, run, screenshot, and check commands.
 - Harness files, ownership table, and harness lint rules.
-- Existing AGENTS.md rules kept in the four sections or in docs/agents/finish.md.
+- AGY stop-hook path, engine-specific hook output, and verifier frontmatter.
 
 ## Tried
 
 - Headless Chrome through the environment wrapper hung after writing a PNG. The real Chrome binary exits.
-- The identity guard denylist matches a personal name that the harness standard requires in two AGENTS.md sentences. Those two sentences are stripped before the denylist scan.
+- The identity guard denylist matches a personal name required in harness sentences. Those sentences are stripped before the denylist scan.
 
 ## Next
 
-- Prove the failing cases, open the review PR, and wait for CI.
+- Prove the AGY failing cases and hook simulation, then push the same branch.
 
 ## Never
 

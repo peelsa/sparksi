@@ -92,6 +92,7 @@ CGNAT = ipaddress.ip_network("100.64.0.0/10")
 HARNESS_REQUIRED = (
     "John decides. Nothing ships, merges, files, or gets paid for without his explicit OK.",
     "Never commit passwords, API keys, tokens, account numbers, SSNs, EINs, or John's home address. Say where a secret lives, never what it is.",
+    "Never change global AGY settings without John's OK.",
 )
 
 
