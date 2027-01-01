@@ -109,7 +109,7 @@ def test_stuck_stream_listener_does_not_hang_start_up(syslog_path, capsys):
     server.listen(0)
     queued = []
     try:
-        for _ in range(4):  # fill the backlog: a blocking connect now waits forever
+        for _ in range(256):  # fill the backlog: a blocking connect now waits forever
             client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             client.setblocking(False)
             queued.append(client)
@@ -117,6 +117,8 @@ def test_stuck_stream_listener_does_not_hang_start_up(syslog_path, capsys):
                 client.connect(syslog_path)
             except BlockingIOError:
                 break
+        else:
+            pytest.skip("OS did not block AF_UNIX connect after 256 queued clients")
         found = []
         probe = threading.Thread(target=lambda: found.append(journal.logger()), daemon=True)
         probe.start()

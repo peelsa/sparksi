@@ -328,23 +328,27 @@ def test_catalog_port_is_the_default_when_it_is_free() -> None:
 
 
 def test_service_allowlist_is_verbatim() -> None:
+    import shutil
+
     from sparksi.catalog import load_catalog
     from sparksi.recipes.service import list_model_cards, service_action
 
-    configure({"service_commands": [["/bin/true"]]})
-    refused = agent_main({"op": "service", "argv": ["/bin/false"]})
+    true_bin = shutil.which("true") or "/bin/true"
+    false_bin = shutil.which("false") or "/bin/false"
+    configure({"service_commands": [[true_bin]]})
+    refused = agent_main({"op": "service", "argv": [false_bin]})
     assert refused["ok"] is False
     assert refused["error"] == "not in the service allowlist"
-    started = agent_main({"op": "service", "argv": ["/bin/true"]})
+    started = agent_main({"op": "service", "argv": [true_bin]})
     assert started["ok"] is True, started
-    configure({"service_commands": [["/home/USER/scripts/video-mode.sh", "video"], ["/bin/true", "--port", "8188"]]})
+    configure({"service_commands": [["/home/USER/scripts/video-mode.sh", "video"], [true_bin, "--port", "8188"]]})
     blocked = agent_main({"op": "service", "argv": ["/home/USER/scripts/video-mode.sh", "video"]})
     assert blocked["ok"] is False
     assert "forbidden" in blocked["error"] or "video-mode" in blocked["error"]
-    port = agent_main({"op": "service", "argv": ["/bin/true", "--port", "8188"]})
+    port = agent_main({"op": "service", "argv": [true_bin, "--port", "8188"]})
     assert port["ok"] is False
     assert "8188" in port["error"]
-    announced = agent_main({"op": "service", "argv": ["/bin/true"]})
+    announced = agent_main({"op": "service", "argv": [true_bin]})
     assert announced["ok"] is False
 
     catalog = load_catalog()

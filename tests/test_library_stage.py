@@ -720,7 +720,16 @@ def test_svg_b_load_is_worker_only():
     assert on_head["steps"] == []
 
 
-@pytest.mark.skipif(shutil.which("rsync") is None, reason="needs rsync on PATH")
+def _rsync_has_append_verify() -> bool:
+    import subprocess
+
+    if shutil.which("rsync") is None:
+        return False
+    proc = subprocess.run(["rsync", "--help"], capture_output=True, text=True, check=False)
+    return "--append-verify" in (proc.stdout + proc.stderr)
+
+
+@pytest.mark.skipif(not _rsync_has_append_verify(), reason="needs GNU rsync with --append-verify")
 def test_shard_copy_skips_full_files(tmp_path, monkeypatch):
     monkeypatch.setenv("SPARKSI_ARCHIVE_ROOT", str(tmp_path / "archive_tar"))
     src = tmp_path / "archive_tar" / "models" / "glm"
