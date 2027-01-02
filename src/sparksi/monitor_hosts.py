@@ -28,6 +28,7 @@ import http.client
 import ipaddress
 import json
 import math
+import os
 import re
 import socket
 import threading
@@ -38,7 +39,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPHandler, Request
 
-from sparksi import monitor_mirror
+from sparksi import local_metrics, monitor_mirror
 from sparksi.hostcheck import check_host, check_port, ip_ok
 
 TIMEOUT_S = 2.0  # each socket step
@@ -50,6 +51,7 @@ PATHS: dict[str, tuple[str, ...]] = {
     "OpenAI-compatible": ("/v1/models",),
     "vLLM": ("/v1/models", "/health", "/metrics"),
     "SGLang": ("/v1/models", "/health", "/metrics"),
+    "TensorFold": ("/v1/models", "/health", "/metrics"),
     "llama.cpp": ("/v1/models", "/health", "/metrics"),
     "Ollama": ("/api/tags", "/api/ps"),
     "": ("/v1/models",),
@@ -212,6 +214,27 @@ class _PinnedHandler(HTTPHandler):
         return self.do_open(functools.partial(_PinnedConnection, address=self._address, deadline=self._deadline), req)
 
 
+def _read_api_key(path: str) -> str | None:
+    """Read a stripped bearer token from a local file without logging or raising."""
+    raw_path = str(path or "").strip()
+    if not raw_path:
+        return None
+    try:
+        with open(os.path.expanduser(raw_path), "r", encoding="utf-8") as fh:
+            token = fh.read(4096).strip()
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if not token or "\r" in token or "\n" in token:
+        return None
+    return token
+
+
+def _call_fetch(fetch: Callable[..., bytes], url: str, path: str, api_key: str | None) -> bytes:
+    if api_key:
+        return fetch(url, path, api_key=api_key)
+    return fetch(url, path)
+
+
 def get(
     url: str,
     path: str,
@@ -220,6 +243,7 @@ def get(
     total: float | None = None,
     resolve: Callable[..., Any] = socket.getaddrinfo,
     opener: Callable[..., Any] | None = None,
+    api_key: str | None = None,
 ) -> bytes:
     """One safe GET of ``path`` on a monitored endpoint; the reply body (at most MAX_BYTES).
 
@@ -235,7 +259,10 @@ def get(
     started = time.monotonic()
     address = resolve_checked(host, port, resolve, seconds=limit)
     deadline = _Deadline(limit - (time.monotonic() - started))
-    request = Request(base + path, method="GET", headers={"Accept": "application/json, text/plain"})
+    req_headers = {"Accept": "application/json, text/plain"}
+    if api_key and "\r" not in api_key and "\n" not in api_key:
+        req_headers["Authorization"] = f"Bearer {api_key}"
+    request = Request(base + path, method="GET", headers=req_headers)
     make = opener or monitor_mirror.no_redirect_opener
     chunks: list[bytes] = []
     size = 0
@@ -325,6 +352,26 @@ def parse_openai_models(body: bytes) -> list[str]:
     return _dedupe(names)[:MAX_MODELS]
 
 
+def parse_openai_context_length(body: bytes) -> int | None:
+    try:
+        data = json.loads(body.decode("utf-8", errors="replace"))
+    except (ValueError, TypeError):
+        return None
+    items = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw = item.get("context_length")
+        if raw is None:
+            raw = item.get("max_model_len")
+        number = _num(raw)
+        if number is not None and number > 0:
+            return int(number)
+    return None
+
+
 def parse_ollama_tags(body: bytes) -> list[str]:
     try:
         data = json.loads(body.decode("utf-8", errors="replace"))
@@ -378,6 +425,11 @@ _METRIC_KEYS = {
         "sglang:token_usage": ("kv_cache_pct", True),
         "sglang:num_running_reqs": ("running", False),
     },
+    "TensorFold": {
+        "tensorfold:requests_running": ("running", False),
+        "tensorfold:requests_waiting": ("waiting", False),
+        "tensorfold:prompt_cache_bytes": ("prompt_cache_bytes", False),
+    },
     "llama.cpp": {
         "llamacpp:kv_cache_usage_ratio": ("kv_cache_pct", True),
         "llamacpp:requests_processing": ("running", False),
@@ -425,6 +477,8 @@ def parse_metrics(text_bytes: bytes, engine: str) -> dict:
         out[key] = round(max(values) * 100, 1)
     for key, values in counters.items():
         out[key] = int(sum(values))
+    if "prompt_cache_bytes" in out:
+        out["prompt_cache_gib"] = round(out["prompt_cache_bytes"] / 1024**3, 1)
     return out
 
 
@@ -433,17 +487,21 @@ def read_host(endpoint: dict, fetch=get) -> dict:
     engine = endpoint.get("engine")
     if engine not in PATHS:
         engine = ""
+    api_key = _read_api_key(str(endpoint.get("api_key_file") or ""))
     paths = PATHS[engine]
     info: dict = {"served": [], "available": [], "loaded": [], "health": "", "metrics": {}}
     first = paths[0]
-    body = fetch(url, first)
+    body = _call_fetch(fetch, url, first, api_key)
     if first == "/api/tags":
         info["available"] = parse_ollama_tags(body)
     else:
         info["served"] = parse_openai_models(body)
+        ctx_len = parse_openai_context_length(body)
+        if ctx_len is not None:
+            info["metrics"]["context_length"] = ctx_len
     for path in paths[1:]:
         try:
-            extra = fetch(url, path)
+            extra = _call_fetch(fetch, url, path, api_key)
         except Refused:
             raise
         except HTTPError as exc:
@@ -457,7 +515,7 @@ def read_host(endpoint: dict, fetch=get) -> dict:
         elif path == "/api/ps":
             info["loaded"] = parse_ollama_ps(extra)
         elif path == "/metrics":
-            info["metrics"] = parse_metrics(extra, engine)
+            info["metrics"].update(parse_metrics(extra, engine))
     return info
 
 
@@ -507,6 +565,8 @@ class Poller:
                 "name": str(item.get("name") or ""),
                 "url": str(item.get("url") or ""),
                 "engine": str(item.get("engine") or ""),
+                "api_key_file": str(item.get("api_key_file") or ""),
+                "local_metrics": bool(item.get("local_metrics")),
             }
             self._endpoints.append(kept)
             self._states[eid] = {
@@ -518,6 +578,7 @@ class Poller:
                 "refused": False,
                 "info": None,
                 "tried": False,
+                "host_metrics": None,
             }
 
     def due(self) -> list[str]:
@@ -616,28 +677,51 @@ class Poller:
                 else:
                     last_seen = None
                 age = int(now - state["ok_at"]) if state["ok_at"] is not None else None
-                out.append(
-                    {
-                        "id": endpoint["id"],
-                        "name": endpoint["name"],
-                        "url": endpoint["url"],
-                        "engine": endpoint["engine"],
-                        "address": address,
-                        "state": status,
-                        "last_seen": last_seen,
-                        "age_s": age,
-                        "error": state["error"],
-                        "served": info.get("served", []) if status == "reachable" else [],
-                        "available": info.get("available", []) if status == "reachable" else [],
-                        "loaded": info.get("loaded", []) if status == "reachable" else [],
-                        "health": info.get("health", "") if status == "reachable" else "",
-                        "metrics": info.get("metrics", {}) if status == "reachable" else {},
-                    }
-                )
+                row = {
+                    "id": endpoint["id"],
+                    "name": endpoint["name"],
+                    "url": endpoint["url"],
+                    "engine": endpoint["engine"],
+                    "address": address,
+                    "state": status,
+                    "last_seen": last_seen,
+                    "age_s": age,
+                    "error": state["error"],
+                    "served": info.get("served", []) if status == "reachable" else [],
+                    "available": info.get("available", []) if status == "reachable" else [],
+                    "loaded": info.get("loaded", []) if status == "reachable" else [],
+                    "health": info.get("health", "") if status == "reachable" else "",
+                    "metrics": info.get("metrics", {}) if status == "reachable" else {},
+                }
+                if state["host_metrics"]:
+                    row["host_metrics"] = dict(state["host_metrics"])
+                out.append(row)
         return out
+
+    def sample_local(self) -> None:
+        """Record one 1 s local telemetry sample for opted-in endpoints."""
+        local_eps = [ep for index, ep in enumerate(self._endpoints) if index < LIMIT and ep.get("local_metrics")]
+        if not local_eps:
+            return
+        sample = local_metrics.sample()
+        if not sample:
+            return
+        wall = self._wall()
+        from sparksi.history import store as history_store
+
+        stamped = dict(sample)
+        stamped["t"] = int(wall)
+        for ep in local_eps:
+            with self._lock:
+                self._states[ep["id"]]["host_metrics"] = stamped
+            try:
+                history_store().observe(ep["id"], sample, now=wall)
+            except Exception:
+                pass
 
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():
+            self.sample_local()
             self.tick()
             stop.wait(1.0)
 

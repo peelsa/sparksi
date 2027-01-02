@@ -532,6 +532,9 @@ def _live(body: str):
 _LIVE_PREAMBLE = r"""
 function roleId(role) { return role === "worker" ? "worker" : "head"; }
 function sparkRoles() { return ["head", "worker"]; }
+function chartRoles() { return sparkRoles().concat(chartExtraRoles); }
+var chartExtraRoles = [];
+var chartExtraInfo = {};
 function paintFleetChart() {}
 var document = { hidden: false };
 var CHART_FOLLOW = true;
