@@ -39,7 +39,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPHandler, Request
 
-from sparksi import monitor_mirror
+from sparksi import local_metrics, monitor_mirror
 from sparksi.hostcheck import check_host, check_port, ip_ok
 
 TIMEOUT_S = 2.0  # each socket step
@@ -566,6 +566,7 @@ class Poller:
                 "url": str(item.get("url") or ""),
                 "engine": str(item.get("engine") or ""),
                 "api_key_file": str(item.get("api_key_file") or ""),
+                "local_metrics": bool(item.get("local_metrics")),
             }
             self._endpoints.append(kept)
             self._states[eid] = {
@@ -577,6 +578,7 @@ class Poller:
                 "refused": False,
                 "info": None,
                 "tried": False,
+                "host_metrics": None,
             }
 
     def due(self) -> list[str]:
@@ -675,28 +677,51 @@ class Poller:
                 else:
                     last_seen = None
                 age = int(now - state["ok_at"]) if state["ok_at"] is not None else None
-                out.append(
-                    {
-                        "id": endpoint["id"],
-                        "name": endpoint["name"],
-                        "url": endpoint["url"],
-                        "engine": endpoint["engine"],
-                        "address": address,
-                        "state": status,
-                        "last_seen": last_seen,
-                        "age_s": age,
-                        "error": state["error"],
-                        "served": info.get("served", []) if status == "reachable" else [],
-                        "available": info.get("available", []) if status == "reachable" else [],
-                        "loaded": info.get("loaded", []) if status == "reachable" else [],
-                        "health": info.get("health", "") if status == "reachable" else "",
-                        "metrics": info.get("metrics", {}) if status == "reachable" else {},
-                    }
-                )
+                row = {
+                    "id": endpoint["id"],
+                    "name": endpoint["name"],
+                    "url": endpoint["url"],
+                    "engine": endpoint["engine"],
+                    "address": address,
+                    "state": status,
+                    "last_seen": last_seen,
+                    "age_s": age,
+                    "error": state["error"],
+                    "served": info.get("served", []) if status == "reachable" else [],
+                    "available": info.get("available", []) if status == "reachable" else [],
+                    "loaded": info.get("loaded", []) if status == "reachable" else [],
+                    "health": info.get("health", "") if status == "reachable" else "",
+                    "metrics": info.get("metrics", {}) if status == "reachable" else {},
+                }
+                if state["host_metrics"]:
+                    row["host_metrics"] = dict(state["host_metrics"])
+                out.append(row)
         return out
+
+    def sample_local(self) -> None:
+        """Record one 1 s local telemetry sample for opted-in endpoints."""
+        local_eps = [ep for index, ep in enumerate(self._endpoints) if index < LIMIT and ep.get("local_metrics")]
+        if not local_eps:
+            return
+        sample = local_metrics.sample()
+        if not sample:
+            return
+        wall = self._wall()
+        from sparksi.history import store as history_store
+
+        stamped = dict(sample)
+        stamped["t"] = int(wall)
+        for ep in local_eps:
+            with self._lock:
+                self._states[ep["id"]]["host_metrics"] = stamped
+            try:
+                history_store().observe(ep["id"], sample, now=wall)
+            except Exception:
+                pass
 
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():
+            self.sample_local()
             self.tick()
             stop.wait(1.0)
 

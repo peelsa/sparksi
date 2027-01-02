@@ -618,3 +618,42 @@ def test_config_rejects_bad_endpoint_api_key_file():
                 ],
             }
         )
+
+
+def test_poller_sample_local_attaches_host_metrics_and_records_history(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPARKSI_STATE_DIR", str(tmp_path))
+    from sparksi import history as hist_mod
+
+    hist_mod.reset_for_tests()
+    monkeypatch.setattr(
+        mh.local_metrics,
+        "sample",
+        lambda: {"cpu_pct": 12.5, "gpu_pct": 44.0, "mem_pct": 71.0, "mem_used_gib": 180.0},
+    )
+    poller = mh.Poller(
+        [
+            {
+                "id": "box-tf",
+                "name": "Box TF",
+                "url": "http://192.0.2.5:8025",
+                "engine": "TensorFold",
+                "local_metrics": True,
+            }
+        ],
+        fetch=lambda url, path: b'{"data":[]}',
+        clock=lambda: 10.0,
+        wall=lambda: 1700000100.0,
+    )
+    poller.sample_local()
+    view = poller.view()
+    assert view[0]["host_metrics"] == {
+        "cpu_pct": 12.5,
+        "gpu_pct": 44.0,
+        "mem_pct": 71.0,
+        "mem_used_gib": 180.0,
+        "t": 1700000100,
+    }
+    queried = hist_mod.store().query("box-tf", "1h", start=1700000000, end=1700000200)
+    assert len(queried["samples"]) == 1
+    assert queried["samples"][0]["gpu_pct"] == 44.0
+    hist_mod.reset_for_tests()

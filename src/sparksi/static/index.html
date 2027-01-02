@@ -1076,6 +1076,7 @@
 
 <div id="view-overview" class="view">
   <div id="serving-lines" class="serving" aria-label="Running models"></div>
+  <div class="gauge-groups host-cards" id="monitored-hosts" aria-label="Monitored inference hosts" hidden></div>
   <section id="unmanaged" class="unmanaged" aria-label="Models started outside Sparksi" hidden></section>
   <section class="chart" id="overview-chart" aria-label="Fleet history">
     <div class="legend" id="fleet-legend"></div>
@@ -1090,7 +1091,6 @@
       <p class="note" id="telemetry-note">Telemetry is recorded with each fresh report.</p>
     </div>
   </section>
-  <div class="gauge-groups host-cards" id="monitored-hosts" aria-label="Monitored inference hosts" hidden></div>
   <div class="tiles">
     <p class="tile"><b>Fleet decode</b><span class="num" id="tile-decode">No report yet</span></p>
     <p class="tile"><b>Memory in use</b><span class="num" id="tile-mem"></span></p>
@@ -2622,15 +2622,22 @@
   /* Sparks on this site, in node order: head, worker, node3, node4. */
   var ROLES = ["head", "worker"];
   var ROLE_INFO = {};
+  var chartExtraRoles = [];
+  var chartExtraInfo = {};
   function sparkRoles() {
     return ROLES.slice();
   }
+  function chartRoles() {
+    return sparkRoles().concat(chartExtraRoles);
+  }
   function rawRoleName(role) {
+    if (chartExtraInfo[role]) return chartExtraInfo[role].name;
     if (role === "worker") return WORKER_NAME;
     if (role === "head") return HEAD_NAME;
     return (ROLE_INFO[role] && ROLE_INFO[role].name) || "";
   }
   function roleId(role) {
+    if (chartExtraInfo[role]) return chartExtraInfo[role].id;
     if (role === "worker") return WORKER_ID;
     if (role === "head") return HEAD_ID;
     return (ROLE_INFO[role] && ROLE_INFO[role].id) || role;
@@ -3542,6 +3549,7 @@
       if (!r.ok) throw new Error("monitor");
       monitorApplied = serial;
       acceptMonitor(r.body || {});
+      syncChartExtras(lastMonitor);
       ingestMonitorHistory(lastMonitor);
       renderLive();
     }).catch(function () {
@@ -4561,6 +4569,15 @@
         section.appendChild(availLine);
       }
 
+      if (metrics && typeof metrics.context_length === "number") {
+        var ctxLine = document.createElement("p");
+        ctxLine.className = "host-models";
+        var ctxLabel = document.createElement("b");
+        ctxLabel.appendChild(document.createTextNode("Context"));
+        ctxLine.appendChild(ctxLabel);
+        ctxLine.appendChild(document.createTextNode(" " + Math.round(metrics.context_length / 1000) + "k ctx"));
+        section.appendChild(ctxLine);
+      }
       if (metrics && typeof metrics.kv_cache_pct === "number") {
         var kvLine = document.createElement("p");
         kvLine.className = "host-models";
@@ -4570,13 +4587,26 @@
         kvLine.appendChild(document.createTextNode(" " + trimNum(metrics.kv_cache_pct, 1) + "% in use"));
         section.appendChild(kvLine);
       }
+      if (metrics && typeof metrics.prompt_cache_gib === "number") {
+        var pcLine = document.createElement("p");
+        pcLine.className = "host-models";
+        var pcLabel = document.createElement("b");
+        pcLabel.appendChild(document.createTextNode("Prompt cache"));
+        pcLine.appendChild(pcLabel);
+        pcLine.appendChild(document.createTextNode(" " + trimNum(metrics.prompt_cache_gib, 1) + " GiB"));
+        section.appendChild(pcLine);
+      }
       if (metrics && typeof metrics.running === "number") {
+        var reqText = " " + metrics.running + " running";
+        if (typeof metrics.waiting === "number" && metrics.waiting > 0) {
+          reqText += ", " + metrics.waiting + " waiting";
+        }
         var runLine = document.createElement("p");
         runLine.className = "host-models";
         var runLabel = document.createElement("b");
         runLabel.appendChild(document.createTextNode("Requests"));
         runLine.appendChild(runLabel);
-        runLine.appendChild(document.createTextNode(" " + metrics.running + " running"));
+        runLine.appendChild(document.createTextNode(reqText));
         section.appendChild(runLine);
       }
 
@@ -6925,7 +6955,7 @@
     }
     var machineGroups = {};
     var series = {};
-    sparkRoles().forEach(function (role) {
+    chartRoles().forEach(function (role) {
       var group = svgEl("g", svg);
       group.setAttribute("data-machine", role);
       machineGroups[role] = group;
@@ -6933,8 +6963,8 @@
     });
     var gpuLayer = svgEl("g", svg);
     var gpuMetric = METRICS[0];
-    sparkRoles().forEach(function (role, machineIndex) {
-      var color = SERIES_COLORS[machineIndex];
+    chartRoles().forEach(function (role, machineIndex) {
+      var color = SERIES_COLORS[machineIndex % SERIES_COLORS.length];
       var band = svgEl("path", machineGroups[role]);
       band.setAttribute("fill", color);
       band.setAttribute("fill-opacity", "0.18");
@@ -6948,7 +6978,7 @@
     });
     function applyDim(hoverRole) {
       var active = chartFocus || hoverRole || "";
-      sparkRoles().forEach(function (role) {
+      chartRoles().forEach(function (role) {
         var opacity = !active || active === role ? "1" : "0.25";
         machineGroups[role].style.opacity = opacity;
         series[role].paths.gpu_pct.style.opacity = opacity;
@@ -6959,8 +6989,8 @@
         }
       });
     }
-    sparkRoles().forEach(function (role, machineIndex) {
-      var color = SERIES_COLORS[machineIndex];
+    chartRoles().forEach(function (role, machineIndex) {
+      var color = SERIES_COLORS[machineIndex % SERIES_COLORS.length];
       var group = document.createElement("div");
       group.className = "legend-machine";
       var heading = document.createElement("button");
@@ -7080,7 +7110,7 @@
     var rect = ui.box.getBoundingClientRect();
     var bits = [Math.floor(Date.now() / 1000), machineToken(), CHART_FOLLOW ? 1 : 0, CHART_PIN,
       panView ? panView.key : "", Math.round(rect.width), Math.round(rect.height), JSON.stringify(seriesOff)];
-    sparkRoles().forEach(function (role) {
+    chartRoles().forEach(function (role) {
       var id = roleId(role);
       var ring = liveRings[id] || [];
       var last = ring.length ? ring[ring.length - 1] : null;
@@ -7125,19 +7155,19 @@
   var chartRecover = false;
   function paintFleetChartNow(ui) {
     var clientNow = Date.now() / 1000;
-    var rings = sparkRoles().map(function (role) { return liveRings[roleId(role)] || []; });
+    var rings = chartRoles().map(function (role) { return liveRings[roleId(role)] || []; });
     var actualNow = CHART_FOLLOW ? followNow(clientNow, rings) : clientNow;
     var now = pinnedEnd(actualNow, CHART_FOLLOW, CHART_PIN);
     paintChartRange(now, actualNow);
     if (CHART_FOLLOW) {
-      sparkRoles().forEach(function (role) {
+      chartRoles().forEach(function (role) {
         var id = roleId(role);
         if (liveRings[id]) trimRing(liveRings[id], actualNow);
       });
     }
     var byRole = {};
     var oldest = now;
-    sparkRoles().forEach(function (role) {
+    chartRoles().forEach(function (role) {
       var samples = chartRows(role, now);
       byRole[role] = samples;
       samples.forEach(function (sample) {
@@ -7148,7 +7178,7 @@
     var span = chartSpan(covered);
     var start = windowStart(now);
     var summaryBits = [];
-    sparkRoles().forEach(function (role) {
+    chartRoles().forEach(function (role) {
       var name = roleName(role) || role;
       setText(ui.series[role].heading, name);
       var parts = [];
@@ -7436,7 +7466,7 @@
     }
   }
   function machineToken() {
-    return sparkRoles().map(roleId).join("|");
+    return chartRoles().map(roleId).join("|");
   }
   function visibleBounds(now) {
     var end = pinnedEnd(now, CHART_FOLLOW, CHART_PIN);
@@ -7463,7 +7493,7 @@
   }
   function historyMachines(now, recover) {
     var machines = [];
-    sparkRoles().forEach(function (role) {
+    chartRoles().forEach(function (role) {
       var id = roleId(role);
       if (!id) return;
       var ring = liveRings[id] || [];
@@ -7493,7 +7523,7 @@
     if (typeof document !== "undefined" && document.hidden) return;
     if (!CHART_FOLLOW) return;
     if (seededToken !== machineToken()) return;
-    var rings = sparkRoles().map(function (role) { return liveRings[roleId(role)] || []; });
+    var rings = chartRoles().map(function (role) { return liveRings[roleId(role)] || []; });
     var now = followNow(Date.now() / 1000, rings);
     var requests = coverageRequests(historyMachines(now, chartRecover), now).filter(function (item) {
       return !skipIds || !skipIds[item.id];
@@ -7601,16 +7631,44 @@
       historyCtl = null;
     });
   }
+  function syncChartExtras(body) {
+    var list = (body && Array.isArray(body.monitored)) ? body.monitored : [];
+    var roles = [];
+    var info = {};
+    list.forEach(function (host) {
+      if (!host || !host.id || !host.host_metrics || typeof host.host_metrics !== "object") return;
+      var key = String(host.id);
+      roles.push(key);
+      info[key] = { id: key, name: String(host.name || key) };
+    });
+    var nextKey = roles.join("|");
+    var prevKey = chartExtraRoles.join("|");
+    chartExtraRoles = roles;
+    chartExtraInfo = info;
+    if (nextKey !== prevKey) {
+      var legend = el("fleet-legend");
+      var box = el("fleet-chart");
+      if (legend) clear(legend);
+      if (box) clear(box);
+      fleetUi = null;
+      seededToken = "";
+    }
+  }
   function ingestMonitorHistory(body) {
     if (typeof document !== "undefined" && document.hidden) return;
     if (!CHART_FOLLOW) return;
-    var latest = body && body.history;
-    if (!latest || typeof latest !== "object") return;
+    var latest = (body && body.history && typeof body.history === "object") ? body.history : {};
+    var extras = {};
+    ((body && Array.isArray(body.monitored)) ? body.monitored : []).forEach(function (host) {
+      if (host && host.id && host.host_metrics && typeof host.host_metrics === "object") {
+        extras[String(host.id)] = host.host_metrics;
+      }
+    });
     var clientNow = Date.now() / 1000;
     var changed = false;
-    sparkRoles().forEach(function (role) {
+    chartRoles().forEach(function (role) {
       var id = roleId(role);
-      var sample = latest[id];
+      var sample = latest[id] || extras[id];
       if (!id || !sample || sample.t == null) return;
       var ring = liveRings[id] || (liveRings[id] = []);
       var note = absorbSample(id, ring, sample, clientNow);
