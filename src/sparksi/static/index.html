@@ -7308,7 +7308,8 @@
     var bucketSpan = span;
     var drew = false;
     var cacheKey = CHART_FOLLOW ? "live" : chartWindowKey(start, now);
-    sparkRoles().forEach(function (role) {
+    chartRoles().forEach(function (role) {
+      var roleHidden = !!(chartFocus && chartFocus !== role);
       var windowed = byRole[role].filter(function (sample) {
         return sample && inChartWindow(sample.t, now);
       });
@@ -7316,13 +7317,13 @@
         var runs = runsFor(role, metric, windowed, bucketSpan, plotW, cacheKey);
         var off = !!seriesOff[role + ":" + metric.key];
         var path = ui.series[role].paths[metric.key];
-        path.style.visibility = off ? "hidden" : "visible";
+        path.style.visibility = (off || roleHidden) ? "hidden" : "visible";
         path.setAttribute("d", off ? "" : linePath(runs, metric));
         runs.forEach(function (points) {
           if (points.length) drew = true;
         });
         if (metric.key === "gpu_pct") {
-          ui.series[role].band.style.visibility = off ? "hidden" : "visible";
+          ui.series[role].band.style.visibility = (off || roleHidden) ? "hidden" : "visible";
           ui.series[role].band.setAttribute("d", off ? "" : bandPath(runs));
         }
       });
