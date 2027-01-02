@@ -301,6 +301,10 @@ def _check_machines(nodes: list[Any], endpoints: list[Any]) -> None:
             check_port(parts.port)
         except ValueError as exc:
             fail(where, "url", exc)
+        if "api_key_file" in e and e["api_key_file"] is not None:
+            key_file = e["api_key_file"]
+            if not isinstance(key_file, str) or "\x00" in key_file or "\r" in key_file or "\n" in key_file:
+                fail(where, "api_key_file", ValueError("must be a plain local file path"))
 
 
 class Config:

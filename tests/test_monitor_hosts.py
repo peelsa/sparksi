@@ -449,3 +449,172 @@ def test_tick_never_starts_a_second_poll_for_a_host_in_flight():
     poller.tick()
     poller.tick()
     assert len(spawned) == 1
+
+
+def test_tensorfold_paths_and_metrics():
+    assert mh.PATHS["TensorFold"] == ("/v1/models", "/health", "/metrics")
+    text = (
+        b"tensorfold:requests_running 2\n"
+        b"tensorfold:requests_waiting 1\n"
+        b"tensorfold:prompt_cache_bytes 17179869184\n"
+    )
+    assert mh.parse_metrics(text, "TensorFold") == {
+        "running": 2,
+        "waiting": 1,
+        "prompt_cache_bytes": 17179869184,
+        "prompt_cache_gib": 16.0,
+    }
+
+
+def test_read_host_tensorfold_passes_api_key_and_context_length(tmp_path):
+    key_file = tmp_path / "key"
+    secret = "test-secret-token-value"
+    key_file.write_text(f"  {secret}\n", encoding="utf-8")
+    seen_keys: list[str | None] = []
+
+    def fake_fetch(url, path, api_key=None):
+        seen_keys.append(api_key)
+        if path == "/v1/models":
+            return _b({"data": [{"id": "demo-model", "context_length": 131072}]})
+        if path == "/health":
+            return b'{"status":"ok"}'
+        if path == "/metrics":
+            return b"tensorfold:requests_running 1\ntensorfold:prompt_cache_bytes 2147483648\n"
+        raise AssertionError(path)
+
+    info = mh.read_host(
+        {
+            "id": "box-tf",
+            "name": "Box TF",
+            "url": "http://192.0.2.5:8025",
+            "engine": "TensorFold",
+            "api_key_file": str(key_file),
+        },
+        fetch=fake_fetch,
+    )
+    assert seen_keys == [secret, secret, secret]
+    assert info["served"] == ["demo-model"]
+    assert info["health"] == "ok"
+    assert info["metrics"] == {
+        "context_length": 131072,
+        "running": 1,
+        "prompt_cache_bytes": 2147483648,
+        "prompt_cache_gib": 2.0,
+    }
+    assert secret not in json.dumps(info)
+
+
+def test_read_api_key_handles_missing_empty_and_multiline(tmp_path):
+    assert mh._read_api_key("") is None
+    assert mh._read_api_key(str(tmp_path / "missing")) is None
+    empty = tmp_path / "empty"
+    empty.write_text("  \n", encoding="utf-8")
+    assert mh._read_api_key(str(empty)) is None
+    multiline = tmp_path / "multi"
+    multiline.write_text("line1\nline2", encoding="utf-8")
+    assert mh._read_api_key(str(multiline)) is None
+
+
+def test_get_sends_bearer_header_and_blocks_redirect_leak():
+    secret = "test-bearer-secret"
+    captured: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, url):
+            self._url = url
+            self._sent = False
+
+        def geturl(self):
+            return self._url
+
+        def read1(self, n):
+            if self._sent:
+                return b""
+            self._sent = True
+            return b'{"data":[]}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _FakeOpener:
+        def __init__(self, url):
+            self._url = url
+
+        def open(self, req, timeout=None):
+            captured.append(dict(req.header_items()))
+            return _FakeResp(self._url)
+
+    def fake_resolve(host, port, family, socktype):
+        return [(0, socktype, 0, "", ("192.0.2.5", port))]
+
+    mh.get(
+        "http://192.0.2.5:8025",
+        "/v1/models",
+        api_key=secret,
+        resolve=fake_resolve,
+        opener=lambda handler: _FakeOpener("http://192.0.2.5:8025/v1/models"),
+    )
+    assert captured[0].get("Authorization") == f"Bearer {secret}"
+
+    with pytest.raises(urllib.error.URLError):
+        mh.get(
+            "http://192.0.2.5:8025",
+            "/v1/models",
+            api_key=secret,
+            resolve=fake_resolve,
+            opener=lambda handler: _FakeOpener("http://192.0.2.9:8025/other"),
+        )
+
+
+def test_poller_view_never_exposes_api_key_file_or_secret(tmp_path):
+    key_file = tmp_path / "secret-key"
+    secret = "do-not-leak-token"
+    key_file.write_text(secret, encoding="utf-8")
+
+    def failing_fetch(url, path, api_key=None):
+        raise _http_error(url + path, 401)
+
+    poller = mh.Poller(
+        [
+            {
+                "id": "box-tf",
+                "name": "Box TF",
+                "url": "http://192.0.2.5:8025",
+                "engine": "TensorFold",
+                "api_key_file": str(key_file),
+            }
+        ],
+        fetch=failing_fetch,
+        clock=lambda: 10.0,
+        wall=lambda: 1700000000.0,
+    )
+    poller.poll("box-tf")
+    dumped = json.dumps(poller.view())
+    assert "api_key_file" not in dumped
+    assert str(key_file) not in dumped
+    assert secret not in dumped
+    assert poller.view()[0]["error"] == "HTTP 401"
+
+
+def test_config_rejects_bad_endpoint_api_key_file():
+    from sparksi.config import Config
+
+    base_nodes = [{"id": "head", "name": "node-a", "ssh": "node-a"}]
+    with pytest.raises(ValueError, match="api_key_file"):
+        Config(
+            {
+                "nodes": base_nodes,
+                "endpoints": [
+                    {
+                        "id": "box-tf",
+                        "name": "Box TF",
+                        "url": "http://192.0.2.5:8025",
+                        "engine": "TensorFold",
+                        "api_key_file": "bad\npath",
+                    }
+                ],
+            }
+        )
