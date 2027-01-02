@@ -599,7 +599,7 @@
   #overview-chart .legend {
     display: flex;
     flex-direction: column;
-    gap: var(--s3);
+    gap: var(--s2);
     align-items: stretch;
     margin: 0;
     min-width: 0;
@@ -608,13 +608,15 @@
     display: flex;
     align-items: center;
     gap: var(--s2);
-    margin: 0 0 var(--s1);
+    margin: 0 0 2px;
+    padding: 2px 4px;
     min-width: 0;
     width: 100%;
     font: inherit;
-    font-size: 16px;
+    font-size: 14px;
     font-weight: 600;
-    min-height: 44px;
+    min-height: 30px;
+    border-radius: var(--radius);
     overflow-wrap: anywhere;
     background: none;
     border: 0;
@@ -636,13 +638,14 @@
   }
   #overview-chart .legend-row {
     display: grid;
-    grid-template-columns: 48px minmax(0, auto) minmax(6.5ch, max-content);
+    grid-template-columns: 40px minmax(0, auto) minmax(6.5ch, max-content);
     align-items: center;
     column-gap: var(--s2);
     min-width: 0;
-    min-height: 32px;
+    min-height: 24px;
     margin: 0;
-    padding: var(--s2) var(--s3) var(--s2) 0;
+    padding: 2px var(--s2) 2px 4px;
+    font-size: 13px;
     border-radius: var(--radius);
     cursor: pointer;
   }
@@ -655,12 +658,12 @@
     color: var(--text);
   }
   #overview-chart .legend-swatch {
-    width: 48px;
-    height: 12px;
-    min-width: 48px;
-    max-width: 48px;
-    max-height: 12px;
-    flex: 0 0 48px;
+    width: 40px;
+    height: 10px;
+    min-width: 40px;
+    max-width: 40px;
+    max-height: 10px;
+    flex: 0 0 40px;
     display: block;
   }
   .fleet-plot { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -998,10 +1001,15 @@
   .unmanaged h2 { margin: 0 0 var(--s1); font-size: 16px; }
   .unmanaged-row { display: flex; flex-wrap: wrap; gap: var(--s1); align-items: center; margin: var(--s2) 0 0; overflow-wrap: anywhere; }
   .unmanaged-row .muted { color: var(--muted); }
-  .host-cards { margin-top: 0; }
+  .host-cards { margin: 0 0 var(--s3); }
   .host-cards[hidden] { display: none; }
-  .host-card p { margin: var(--s1) 0 0; overflow-wrap: anywhere; }
-  .host-card .host-where { color: var(--muted); margin-top: 0; }
+  .host-card { background: var(--surface); display: grid; gap: 6px; padding: var(--s3); }
+  .host-cards .host-card:only-child { grid-column: 1 / -1; }
+  .host-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s3); }
+  .host-card-head h2 { margin: 0; font-size: 16px; }
+  .host-card-meta { display: flex; flex-wrap: wrap; gap: 4px var(--s4); }
+  .host-card p { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+  .host-card .host-where { color: var(--muted); }
   .host-card.is-offline { border-style: dashed; border-color: var(--muted); }
   .chart-tools {
     display: flex;
@@ -4511,6 +4519,9 @@
       section.className = "gauge-group host-card" + (state === "offline" || state === "refused" ? " is-offline" : "");
       section.setAttribute("data-id", host.id ? String(host.id) : "");
 
+      var headRow = document.createElement("div");
+      headRow.className = "host-card-head";
+
       var heading = document.createElement("h2");
       heading.appendChild(document.createTextNode(String(host.name || host.address || "")));
       heading.appendChild(document.createTextNode(" \u00b7 "));
@@ -4518,12 +4529,16 @@
       status.className = "status " + (state === "reachable" ? "ok" : "muted");
       status.appendChild(document.createTextNode(hostCardState(host)));
       heading.appendChild(status);
-      section.appendChild(heading);
+      headRow.appendChild(heading);
 
       var where = document.createElement("p");
       where.className = "host-where";
       where.appendChild(document.createTextNode(String(host.address || "") + " \u00b7 " + (host.engine || "engine not known")));
-      section.appendChild(where);
+      headRow.appendChild(where);
+      section.appendChild(headRow);
+
+      var metaRow = document.createElement("div");
+      metaRow.className = "host-card-meta";
 
       if (served) {
         var servedLine = document.createElement("p");
@@ -4532,7 +4547,7 @@
         servedLabel.appendChild(document.createTextNode("Serves"));
         servedLine.appendChild(servedLabel);
         servedLine.appendChild(document.createTextNode(" " + served.join(", ")));
-        section.appendChild(servedLine);
+        metaRow.appendChild(servedLine);
       }
 
       if (loaded) {
@@ -4553,7 +4568,7 @@
         loadedLabel.appendChild(document.createTextNode("Loaded"));
         loadedLine.appendChild(loadedLabel);
         loadedLine.appendChild(document.createTextNode(" " + parts.join(", ")));
-        section.appendChild(loadedLine);
+        metaRow.appendChild(loadedLine);
       }
 
       if (available && !loaded) {
@@ -4566,7 +4581,7 @@
         availLabel.appendChild(document.createTextNode("Available"));
         availLine.appendChild(availLabel);
         availLine.appendChild(document.createTextNode(" " + count + (count === 1 ? " model" : " models") + ": " + shown + tail));
-        section.appendChild(availLine);
+        metaRow.appendChild(availLine);
       }
 
       if (metrics && typeof metrics.context_length === "number") {
@@ -4576,7 +4591,7 @@
         ctxLabel.appendChild(document.createTextNode("Context"));
         ctxLine.appendChild(ctxLabel);
         ctxLine.appendChild(document.createTextNode(" " + Math.round(metrics.context_length / 1000) + "k ctx"));
-        section.appendChild(ctxLine);
+        metaRow.appendChild(ctxLine);
       }
       if (metrics && typeof metrics.kv_cache_pct === "number") {
         var kvLine = document.createElement("p");
@@ -4585,7 +4600,7 @@
         kvLabel.appendChild(document.createTextNode("KV cache"));
         kvLine.appendChild(kvLabel);
         kvLine.appendChild(document.createTextNode(" " + trimNum(metrics.kv_cache_pct, 1) + "% in use"));
-        section.appendChild(kvLine);
+        metaRow.appendChild(kvLine);
       }
       if (metrics && typeof metrics.prompt_cache_gib === "number") {
         var pcLine = document.createElement("p");
@@ -4594,7 +4609,7 @@
         pcLabel.appendChild(document.createTextNode("Prompt cache"));
         pcLine.appendChild(pcLabel);
         pcLine.appendChild(document.createTextNode(" " + trimNum(metrics.prompt_cache_gib, 1) + " GiB"));
-        section.appendChild(pcLine);
+        metaRow.appendChild(pcLine);
       }
       if (metrics && typeof metrics.running === "number") {
         var reqText = " " + metrics.running + " running";
@@ -4607,15 +4622,16 @@
         runLabel.appendChild(document.createTextNode("Requests"));
         runLine.appendChild(runLabel);
         runLine.appendChild(document.createTextNode(reqText));
-        section.appendChild(runLine);
+        metaRow.appendChild(runLine);
       }
 
       if (state === "reachable" && !served && !loaded && !available) {
         var note = document.createElement("p");
         note.className = "note";
         note.appendChild(document.createTextNode("No models served"));
-        section.appendChild(note);
+        metaRow.appendChild(note);
       }
+      if (metaRow.childNodes.length) section.appendChild(metaRow);
 
       box.appendChild(section);
     }
@@ -6977,11 +6993,16 @@
       series[role].paths[gpuMetric.key] = makeLine(gpuLayer, color, gpuMetric, role);
     });
     function applyDim(hoverRole) {
-      var active = chartFocus || hoverRole || "";
+      var pinned = chartFocus || "";
+      var active = pinned || hoverRole || "";
       chartRoles().forEach(function (role) {
-        var opacity = !active || active === role ? "1" : "0.25";
+        var hidden = !!(pinned && pinned !== role);
+        var opacity = hidden ? "0" : (!active || active === role ? "1" : "0.2");
+        var vis = hidden ? "hidden" : "visible";
         machineGroups[role].style.opacity = opacity;
+        machineGroups[role].style.visibility = vis;
         series[role].paths.gpu_pct.style.opacity = opacity;
+        series[role].paths.gpu_pct.style.visibility = vis;
         if (series[role].heading) {
           var pressed = chartFocus === role;
           series[role].heading.setAttribute("aria-pressed", pressed ? "true" : "false");
@@ -7018,6 +7039,7 @@
       heading.addEventListener("mouseenter", function () { if (!chartFocus) applyDim(role); });
       heading.addEventListener("mouseleave", function () { if (!chartFocus) applyDim(""); });
         series[role].heading = heading;
+        series[role].headingText = headingText;
       METRICS.forEach(function (metric) {
         var row = document.createElement("div");
         row.className = "legend-row";
@@ -7180,7 +7202,7 @@
     var summaryBits = [];
     chartRoles().forEach(function (role) {
       var name = roleName(role) || role;
-      setText(ui.series[role].heading, name);
+      setText(ui.series[role].headingText || ui.series[role].heading, name);
       var parts = [];
       METRICS.forEach(function (metric) {
         var raw = latestRaw(byRole[role], metric, start, now);
